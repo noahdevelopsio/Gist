@@ -1,17 +1,36 @@
-import { REPAIR_COOLDOWN_MS } from '../../shared/protocol.ts';
+import { REPAIR_COOLDOWN_MS, TRANSCRIPT_LENGTH } from '../../shared/protocol.ts';
 import type { ServerMessage } from '../../shared/protocol.ts';
+
+export interface ChatLine {
+  deviceId: string;
+  text: string;
+  at: number;
+}
+
+/** Shared by both peers in a chat: the last few text messages, kept for reports. */
+export interface Chat {
+  lines: ChatLine[];
+}
 
 export interface Peer {
   id: string;
+  deviceId: string;
+  ip: string;
   textOnly: boolean;
   partner: Peer | null;
+  chat: Chat | null;
   inQueue: boolean;
   lastMessageAt: number;
   send(msg: ServerMessage): void;
 }
 
 function pairKey(a: Peer, b: Peer): string {
-  return a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+  return a.deviceId < b.deviceId ? `${a.deviceId}|${b.deviceId}` : `${b.deviceId}|${a.deviceId}`;
+}
+
+export function recordLine(chat: Chat, line: ChatLine): void {
+  chat.lines.push(line);
+  if (chat.lines.length > TRANSCRIPT_LENGTH) chat.lines.shift();
 }
 
 // Pairs a joining peer with the longest-waiting peer it hasn't met within the cooldown.
@@ -73,6 +92,7 @@ export class Matchmaker {
   private pair(first: Peer, second: Peer): void {
     first.partner = second;
     second.partner = first;
+    first.chat = second.chat = { lines: [] };
     this.recentPairs.set(pairKey(first, second), this.now());
     first.send({ type: 'matched', initiator: true, peerTextOnly: second.textOnly });
     second.send({ type: 'matched', initiator: false, peerTextOnly: first.textOnly });
@@ -83,6 +103,7 @@ export class Matchmaker {
     if (!partner) return;
     peer.partner = null;
     partner.partner = null;
+    peer.chat = partner.chat = null;
     partner.send({ type: 'partner_left' });
   }
 

@@ -83,10 +83,168 @@ button.danger {
   padding: 0.8rem 3rem;
 }
 
-.note {
-  margin-top: 2rem;
-  font-size: 0.85rem;
+a {
+  color: #60a5fa;
+}
+
+.agree {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  cursor: pointer;
+}
+
+.agree input {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.turnstile {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+.notice {
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: #fca5a5;
+}
+
+.muted {
   color: var(--muted);
+}
+
+.links {
+  display: flex;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-top: 2.5rem;
+  font-size: 0.9rem;
+}
+
+/* Text pages and admin */
+
+.page {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+  line-height: 1.6;
+}
+
+.page h2 {
+  margin-top: 2rem;
+}
+
+.page li {
+  margin-bottom: 0.5rem;
+}
+
+.page .back {
+  font-size: 0.9rem;
+}
+
+.page .contact {
+  margin-top: 3rem;
+  color: var(--muted);
+}
+
+.login {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.login input {
+  flex: 1;
+  font: inherit;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.admin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.report {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.report.urgent {
+  border-color: var(--danger);
+}
+
+.report header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.9rem;
+}
+
+.badge {
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: var(--line);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.report.urgent .badge {
+  background: var(--danger);
+  color: #fff;
+}
+
+.transcript {
+  margin: 0.75rem 0;
+  padding-left: 1.2rem;
+  font-size: 0.95rem;
+}
+
+.transcript .reported strong {
+  color: #f472b6;
+}
+
+.transcript .reporter strong {
+  color: #60a5fa;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.actions button {
+  padding: 0.4rem 0.8rem;
+}
+
+.bans {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.bans th,
+.bans td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.bans td button {
+  padding: 0.3rem 0.7rem;
 }
 
 /* Chat */

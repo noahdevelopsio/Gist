@@ -1,87 +1,195 @@
 import { randomUUID } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MESSAGE_INTERVAL_MS } from '../../shared/protocol.ts';
-import type { ClientMessage } from '../../shared/protocol.ts';
-import { Matchmaker } from './matchmaker.ts';
+import type { AdminBan, ClientMessage, ErrorCode } from '../../shared/protocol.ts';
+import { createAdminHandler } from './admin.ts';
+import { Store } from './db.ts';
+import { Matchmaker, recordLine } from './matchmaker.ts';
 import type { Peer } from './matchmaker.ts';
+import { Moderation, identifyingIp } from './moderation.ts';
+import { RateLimiter } from './rateLimit.ts';
+import type { TurnstileVerifier } from './turnstile.ts';
 import { parseClientMessage } from './validate.ts';
 
 const HEARTBEAT_MS = 30_000;
+const CLEANUP_MS = 60 * 60 * 1000;
+
+export interface ServerOptions {
+  port: number;
+  dbPath: string;
+  verifyTurnstile: TurnstileVerifier;
+  adminPassword: string | null;
+  trustProxy: boolean;
+  now?: () => number;
+}
 
 export interface GistServer {
-  wss: WebSocketServer;
+  http: Server;
   matchmaker: Matchmaker;
+  store: Store;
   close(): Promise<void>;
 }
 
-export function createServer(port: number): Promise<GistServer> {
-  const matchmaker = new Matchmaker();
-  const wss = new WebSocketServer({ port, path: '/ws', maxPayload: 64 * 1024 });
-  const alive = new WeakSet<WebSocket>();
+interface Client extends Peer {
+  verified: boolean;
+  closed: boolean;
+  kick(ban: AdminBan): void;
+}
 
-  function handle(peer: Peer, msg: ClientMessage): void {
-    switch (msg.type) {
-      case 'join':
-        peer.textOnly = msg.textOnly;
-        matchmaker.join(peer);
-        break;
-      case 'offer':
-      case 'answer':
-      case 'ice':
-        matchmaker.relay(peer, msg);
-        break;
-      case 'message': {
-        if (!peer.partner) {
-          peer.send({ type: 'error', code: 'not_in_chat', message: 'You are not in a chat.' });
-          return;
-        }
-        const now = Date.now();
-        if (now - peer.lastMessageAt < MESSAGE_INTERVAL_MS) {
-          peer.send({ type: 'error', code: 'rate_limited', message: 'Slow down: one message per second.' });
-          return;
-        }
-        peer.lastMessageAt = now;
-        matchmaker.relay(peer, msg);
-        break;
-      }
-      case 'next':
-        matchmaker.next(peer);
-        break;
-      case 'stop':
-        matchmaker.leave(peer);
-        break;
-      case 'report':
-        // TODO: store reports and apply bans.
-        console.log(`[report] ${peer.id} reported ${peer.partner?.id ?? '(nobody)'} for ${msg.reason}`);
-        matchmaker.next(peer);
-        break;
+export function createServer(options: ServerOptions): Promise<GistServer> {
+  const now = options.now ?? Date.now;
+  const store = new Store(options.dbPath);
+  const moderation = new Moderation(store, now);
+  const matchmaker = new Matchmaker({ now });
+  const clients = new Set<Client>();
+  const joinLimiter = new RateLimiter(30, 60_000, now);
+  const reportLimiter = new RateLimiter(10, 60 * 60_000, now);
+
+  function clientIp(req: IncomingMessage): string {
+    const header = req.headers['cf-connecting-ip'];
+    if (options.trustProxy && typeof header === 'string') return header;
+    return req.socket.remoteAddress ?? '';
+  }
+
+  function enforce(ban: AdminBan): void {
+    for (const client of clients) {
+      if (client.deviceId === ban.deviceId || (ban.ip && identifyingIp(client.ip) === ban.ip)) client.kick(ban);
     }
   }
 
-  wss.on('connection', (ws) => {
+  const admin = createAdminHandler({ store, moderation, password: options.adminPassword, clientIp, onBan: enforce, now });
+
+  const http = createHttpServer((req, res) => {
+    admin(req, res)
+      .then((handled) => {
+        if (!handled) {
+          res.writeHead(404).end();
+        }
+      })
+      .catch((err) => {
+        console.error(err);
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+  });
+  const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 64 * 1024 });
+  const alive = new WeakSet<WebSocket>();
+
+  function fail(client: Client, code: ErrorCode, message: string): void {
+    client.send({ type: 'error', code, message });
+  }
+
+  async function join(client: Client, msg: Extract<ClientMessage, { type: 'join' }>): Promise<void> {
+    if (client.deviceId && client.deviceId !== msg.deviceId) return fail(client, 'bad_message', 'Invalid message.');
+    client.deviceId = msg.deviceId;
+    client.textOnly = msg.textOnly;
+
+    const ban = moderation.activeBan(client);
+    if (ban) return client.kick(ban);
+
+    if (!client.verified) {
+      const ok = await options.verifyTurnstile(msg.turnstileToken, identifyingIp(client.ip) ?? '');
+      if (client.closed) return;
+      if (!ok) return fail(client, 'verification_failed', 'Bot check failed. Please try again.');
+      client.verified = true;
+    }
+    matchmaker.join(client);
+  }
+
+  function report(client: Client, reason: Extract<ClientMessage, { type: 'report' }>['reason']): void {
+    const partner = client.partner;
+    const lines = client.chat?.lines ?? [];
+    matchmaker.next(client);
+    if (!partner || !reportLimiter.hit(client.deviceId)) return;
+
+    const ban = moderation.report({
+      reason,
+      reporter: client,
+      reported: partner,
+      messages: lines.map((l) => ({
+        from: l.deviceId === client.deviceId ? 'reporter' : 'reported',
+        text: l.text,
+        at: l.at,
+      })),
+    });
+    if (ban) enforce(ban);
+  }
+
+  async function handle(client: Client, msg: ClientMessage): Promise<void> {
+    if (msg.type === 'join' || msg.type === 'next') {
+      if (!joinLimiter.hit(client.id)) return fail(client, 'rate_limited', 'Slow down.');
+    }
+    if (msg.type !== 'join' && !client.verified) return fail(client, 'bad_message', 'Join first.');
+
+    switch (msg.type) {
+      case 'join':
+        return join(client, msg);
+      case 'offer':
+      case 'answer':
+      case 'ice':
+        matchmaker.relay(client, msg);
+        return;
+      case 'message': {
+        if (!client.partner || !client.chat) return fail(client, 'not_in_chat', 'You are not in a chat.');
+        const t = now();
+        if (t - client.lastMessageAt < MESSAGE_INTERVAL_MS) {
+          return fail(client, 'rate_limited', 'Slow down: one message per second.');
+        }
+        client.lastMessageAt = t;
+        recordLine(client.chat, { deviceId: client.deviceId, text: msg.text, at: t });
+        matchmaker.relay(client, msg);
+        return;
+      }
+      case 'next':
+        matchmaker.next(client);
+        return;
+      case 'stop':
+        matchmaker.leave(client);
+        return;
+      case 'report':
+        report(client, msg.reason);
+        return;
+    }
+  }
+
+  wss.on('connection', (ws, req) => {
     alive.add(ws);
-    const peer: Peer = {
+    const client: Client = {
       id: randomUUID(),
+      deviceId: '',
+      ip: clientIp(req),
       textOnly: false,
       partner: null,
+      chat: null,
       inQueue: false,
       lastMessageAt: 0,
+      verified: false,
+      closed: false,
       send(msg) {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
       },
+      kick(ban) {
+        client.send({ type: 'banned', until: ban.expiresAt, underReview: ban.reason === 'minor_review' });
+        matchmaker.leave(client);
+        ws.close(4003, 'banned');
+      },
     };
+    clients.add(client);
 
     ws.on('pong', () => alive.add(ws));
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;
       const msg = parseClientMessage(data.toString());
-      if (!msg) {
-        peer.send({ type: 'error', code: 'bad_message', message: 'Invalid message.' });
-        return;
-      }
-      handle(peer, msg);
+      if (!msg) return fail(client, 'bad_message', 'Invalid message.');
+      handle(client, msg).catch((err) => console.error(err));
     });
-    ws.on('close', () => matchmaker.leave(peer));
+    ws.on('close', () => {
+      client.closed = true;
+      clients.delete(client);
+      matchmaker.leave(client);
+    });
     ws.on('error', () => ws.terminate());
   });
 
@@ -97,18 +205,29 @@ export function createServer(port: number): Promise<GistServer> {
     }
   }, HEARTBEAT_MS);
 
+  const cleanup = setInterval(() => {
+    store.purgeOldReports(now());
+    joinLimiter.prune();
+    reportLimiter.prune();
+  }, CLEANUP_MS);
+  store.purgeOldReports(now());
+
   const server: GistServer = {
-    wss,
+    http,
     matchmaker,
-    close() {
+    store,
+    async close() {
       clearInterval(heartbeat);
+      clearInterval(cleanup);
       for (const ws of wss.clients) ws.terminate();
-      return new Promise((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+      store.close();
     },
   };
 
   return new Promise((resolve, reject) => {
-    wss.once('listening', () => resolve(server));
-    wss.once('error', reject);
+    http.once('error', reject);
+    http.listen(options.port, () => resolve(server));
   });
 }

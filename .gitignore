@@ -3,4 +3,5 @@ dist/
 *.log
 .env
 *.sqlite
+*.sqlite-*
 Gisty.md

@@ -1,8 +1,18 @@
+import { loadConfig } from './config.ts';
 import { createServer } from './server.ts';
+import { cloudflareVerifier } from './turnstile.ts';
 
-const port = Number(process.env.PORT ?? 8787);
-const server = await createServer(port);
-console.log(`Gist signaling server listening on ws://localhost:${port}/ws`);
+const config = loadConfig();
+const server = await createServer({
+  port: config.port,
+  dbPath: config.dbPath,
+  verifyTurnstile: cloudflareVerifier(config.turnstileSecret),
+  adminPassword: config.adminPassword,
+  trustProxy: config.trustProxy,
+});
+
+console.log(`Gist server listening on http://localhost:${config.port} (WebSocket at /ws)`);
+if (!config.adminPassword) console.log('Admin page disabled: set ADMIN_PASSWORD in server/.env to enable it.');
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {

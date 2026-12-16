@@ -3,6 +3,8 @@ import type { ClientMessage, IceCandidate, ReportReason } from '../../shared/pro
 
 const MAX_SDP_LENGTH = 20_000;
 const MAX_CANDIDATE_LENGTH = 2_000;
+const MAX_TOKEN_LENGTH = 2_048;
+const DEVICE_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 type Obj = Record<string, unknown>;
 
@@ -43,8 +45,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (!isObj(data)) return null;
 
   switch (data.type) {
-    case 'join':
-      return typeof data.textOnly === 'boolean' ? { type: 'join', textOnly: data.textOnly } : null;
+    case 'join': {
+      const { textOnly, deviceId, turnstileToken } = data;
+      if (typeof textOnly !== 'boolean' || typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) return null;
+      if (typeof turnstileToken !== 'string' || turnstileToken.length > MAX_TOKEN_LENGTH) return null;
+      return { type: 'join', textOnly, deviceId, turnstileToken };
+    }
     case 'offer':
     case 'answer':
       return isSdp(data.sdp) ? { type: data.type, sdp: data.sdp } : null;

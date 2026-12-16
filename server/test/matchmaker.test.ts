@@ -8,8 +8,11 @@ function makePeer(id: string): Peer & { inbox: ServerMessage[] } {
   const inbox: ServerMessage[] = [];
   return {
     id,
+    deviceId: id,
+    ip: '',
     textOnly: false,
     partner: null,
+    chat: null,
     inQueue: false,
     lastMessageAt: 0,
     inbox,

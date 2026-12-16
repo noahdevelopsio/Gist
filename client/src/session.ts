@@ -1,9 +1,15 @@
 import type { ClientMessage, IceCandidate, ReportReason, ServerMessage } from '../../shared/protocol.ts';
+import { deviceId } from './identity.ts';
 
 // TODO: add Cloudflare TURN for users behind strict networks.
 const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
-export type Status = 'idle' | 'starting' | 'waiting' | 'chatting' | 'partner_left' | 'disconnected';
+export type Status = 'idle' | 'starting' | 'waiting' | 'chatting' | 'partner_left' | 'disconnected' | 'banned';
+
+export interface BanInfo {
+  until: number | null;
+  underReview: boolean;
+}
 
 export interface ChatLine {
   id: number;
@@ -18,6 +24,8 @@ export interface SessionState {
   remoteStream: MediaStream | null;
   textOnly: boolean;
   peerTextOnly: boolean;
+  ban: BanInfo | null;
+  notice: string | null;
 }
 
 const initialState: SessionState = {
@@ -27,6 +35,8 @@ const initialState: SessionState = {
   remoteStream: null,
   textOnly: false,
   peerTextOnly: false,
+  ban: null,
+  notice: null,
 };
 
 function wsUrl(): string {
@@ -64,8 +74,8 @@ export class GistSession {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  async start(): Promise<void> {
-    if (this.state.status !== 'idle' && this.state.status !== 'disconnected') return;
+  async start(turnstileToken: string): Promise<void> {
+    if (this.state.status !== 'idle') return;
     this.set({ ...initialState, status: 'starting' });
 
     let localStream: MediaStream | null = null;
@@ -81,7 +91,8 @@ export class GistSession {
 
     const ws = new WebSocket(wsUrl());
     this.ws = ws;
-    ws.onopen = () => this.send({ type: 'join', textOnly: this.state.textOnly });
+    ws.onopen = () =>
+      this.send({ type: 'join', textOnly: this.state.textOnly, deviceId: deviceId(), turnstileToken });
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data as string) as ServerMessage;
       this.queue = this.queue.then(() => this.handle(msg)).catch((err) => console.error(err));
@@ -106,14 +117,18 @@ export class GistSession {
     this.send({ type: 'report', reason });
   }
 
-  stop(): void {
+  stop(notice: string | null = null): void {
     this.send({ type: 'stop' });
+    this.release();
+    this.set({ ...initialState, notice });
+  }
+
+  private release(): void {
     this.closePeer();
     const ws = this.ws;
     this.ws = null;
     ws?.close();
     this.state.localStream?.getTracks().forEach((t) => t.stop());
-    this.set({ ...initialState });
   }
 
   sendText(text: string): void {
@@ -158,12 +173,18 @@ export class GistSession {
         this.addLine('stranger', msg.text);
         break;
       case 'partner_left':
+        if (this.state.status !== 'chatting') return;
         this.closePeer();
         this.set({ status: 'partner_left' });
         this.addLine('system', 'Stranger has left.');
         break;
+      case 'banned':
+        this.release();
+        this.set({ ...initialState, status: 'banned', ban: { until: msg.until, underReview: msg.underReview } });
+        break;
       case 'error':
-        this.addLine('system', msg.message);
+        if (msg.code === 'verification_failed') this.stop(msg.message);
+        else this.addLine('system', msg.message);
         break;
     }
   }
