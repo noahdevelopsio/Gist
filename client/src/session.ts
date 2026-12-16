@@ -1,0 +1,224 @@
+import type { ClientMessage, IceCandidate, ReportReason, ServerMessage } from '../../shared/protocol.ts';
+
+// TODO: add Cloudflare TURN for users behind strict networks.
+const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+
+export type Status = 'idle' | 'starting' | 'waiting' | 'chatting' | 'partner_left' | 'disconnected';
+
+export interface ChatLine {
+  id: number;
+  from: 'me' | 'stranger' | 'system';
+  text: string;
+}
+
+export interface SessionState {
+  status: Status;
+  lines: ChatLine[];
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  textOnly: boolean;
+  peerTextOnly: boolean;
+}
+
+const initialState: SessionState = {
+  status: 'idle',
+  lines: [],
+  localStream: null,
+  remoteStream: null,
+  textOnly: false,
+  peerTextOnly: false,
+};
+
+function wsUrl(): string {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${location.host}/ws`;
+}
+
+export class GistSession {
+  private state: SessionState = initialState;
+  private listeners = new Set<() => void>();
+  private ws: WebSocket | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private pendingCandidates: IceCandidate[] = [];
+  private lineId = 0;
+  // Handle server messages in order so ICE never races ahead of its offer.
+  private queue: Promise<void> = Promise.resolve();
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getState = (): SessionState => this.state;
+
+  private set(patch: Partial<SessionState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const l of this.listeners) l();
+  }
+
+  private addLine(from: ChatLine['from'], text: string): void {
+    this.set({ lines: [...this.state.lines, { id: ++this.lineId, from, text }] });
+  }
+
+  private send(msg: ClientMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  async start(): Promise<void> {
+    if (this.state.status !== 'idle' && this.state.status !== 'disconnected') return;
+    this.set({ ...initialState, status: 'starting' });
+
+    let localStream: MediaStream | null = null;
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480 },
+        audio: true,
+      });
+    } catch {
+      this.addLine('system', 'Camera or microphone not available. You are in text-only mode.');
+    }
+    this.set({ localStream, textOnly: localStream === null });
+
+    const ws = new WebSocket(wsUrl());
+    this.ws = ws;
+    ws.onopen = () => this.send({ type: 'join', textOnly: this.state.textOnly });
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data as string) as ServerMessage;
+      this.queue = this.queue.then(() => this.handle(msg)).catch((err) => console.error(err));
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.closePeer();
+      this.set({ status: 'disconnected' });
+      this.addLine('system', 'Lost connection to the server.');
+    };
+  }
+
+  next(): void {
+    this.closePeer();
+    this.set({ status: 'waiting', lines: [] });
+    this.send({ type: 'next' });
+  }
+
+  report(reason: ReportReason): void {
+    this.closePeer();
+    this.set({ status: 'waiting', lines: [] });
+    this.send({ type: 'report', reason });
+  }
+
+  stop(): void {
+    this.send({ type: 'stop' });
+    this.closePeer();
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+    this.state.localStream?.getTracks().forEach((t) => t.stop());
+    this.set({ ...initialState });
+  }
+
+  sendText(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed || this.state.status !== 'chatting') return;
+    this.send({ type: 'message', text: trimmed });
+    this.addLine('me', trimmed);
+  }
+
+  private async handle(msg: ServerMessage): Promise<void> {
+    switch (msg.type) {
+      case 'waiting':
+        this.set({ status: 'waiting' });
+        break;
+      case 'matched':
+        this.closePeer();
+        this.set({ status: 'chatting', peerTextOnly: msg.peerTextOnly, lines: [] });
+        this.addLine('system', "You're now chatting with a stranger. Say hi!");
+        if (msg.peerTextOnly) this.addLine('system', 'The stranger has no camera: text only.');
+        await this.createPeer(msg.initiator);
+        break;
+      case 'offer': {
+        if (!this.pc) return;
+        await this.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        await this.flushCandidates();
+        const answer = await this.pc.createAnswer();
+        await this.pc.setLocalDescription(answer);
+        this.send({ type: 'answer', sdp: answer.sdp ?? '' });
+        break;
+      }
+      case 'answer':
+        if (!this.pc) return;
+        await this.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        await this.flushCandidates();
+        break;
+      case 'ice':
+        if (!this.pc) return;
+        if (this.pc.remoteDescription) await this.pc.addIceCandidate(msg.candidate);
+        else this.pendingCandidates.push(msg.candidate);
+        break;
+      case 'message':
+        this.addLine('stranger', msg.text);
+        break;
+      case 'partner_left':
+        this.closePeer();
+        this.set({ status: 'partner_left' });
+        this.addLine('system', 'Stranger has left.');
+        break;
+      case 'error':
+        this.addLine('system', msg.message);
+        break;
+    }
+  }
+
+  private async createPeer(initiator: boolean): Promise<void> {
+    if (this.state.textOnly && this.state.peerTextOnly) return;
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    this.pc = pc;
+
+    const local = this.state.localStream;
+    if (local) {
+      for (const track of local.getTracks()) pc.addTrack(track, local);
+    } else if (initiator) {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    }
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate) return;
+      const c = event.candidate.toJSON();
+      this.send({ type: 'ice', candidate: { ...c, candidate: c.candidate ?? '' } });
+    };
+    pc.ontrack = (event) => {
+      if (this.pc !== pc) return;
+      this.set({ remoteStream: event.streams[0] ?? new MediaStream([event.track]) });
+    };
+    pc.onconnectionstatechange = () => {
+      if (this.pc === pc && pc.connectionState === 'failed') {
+        this.addLine('system', 'Video connection failed. You can still text, or press Next.');
+      }
+    };
+
+    if (initiator) {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      this.send({ type: 'offer', sdp: offer.sdp ?? '' });
+    }
+  }
+
+  private async flushCandidates(): Promise<void> {
+    const pending = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const candidate of pending) await this.pc?.addIceCandidate(candidate);
+  }
+
+  private closePeer(): void {
+    this.pendingCandidates = [];
+    if (this.pc) {
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      this.pc.onconnectionstatechange = null;
+      this.pc.close();
+      this.pc = null;
+    }
+    if (this.state.remoteStream) this.set({ remoteStream: null });
+  }
+}
