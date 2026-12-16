@@ -19,6 +19,13 @@ export interface IceCandidate {
   usernameFragment?: string | null;
 }
 
+// Same shape as RTCIceServer.
+export interface IceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
 /** Browser -> server */
 export type ClientMessage =
   | { type: 'join'; textOnly: boolean; deviceId: string; turnstileToken: string }
@@ -34,6 +41,7 @@ export type ErrorCode = 'bad_message' | 'rate_limited' | 'not_in_chat' | 'verifi
 
 /** Server -> browser */
 export type ServerMessage =
+  | { type: 'ice_servers'; iceServers: IceServer[] }
   | { type: 'waiting' }
   | { type: 'matched'; initiator: boolean; peerTextOnly: boolean }
   | { type: 'offer'; sdp: string }

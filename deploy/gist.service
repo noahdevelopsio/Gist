@@ -1,0 +1,23 @@
+[Unit]
+Description=Gist server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gist
+WorkingDirectory=/opt/gist/server
+EnvironmentFile=/etc/gist/gist.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node src/index.ts
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/gist
+
+[Install]
+WantedBy=multi-user.target

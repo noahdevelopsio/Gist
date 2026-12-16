@@ -10,6 +10,7 @@ import { Matchmaker, recordLine } from './matchmaker.ts';
 import type { Peer } from './matchmaker.ts';
 import { Moderation, identifyingIp } from './moderation.ts';
 import { RateLimiter } from './rateLimit.ts';
+import type { IceServerSource } from './turn.ts';
 import type { TurnstileVerifier } from './turnstile.ts';
 import { parseClientMessage } from './validate.ts';
 
@@ -18,10 +19,14 @@ const CLEANUP_MS = 60 * 60 * 1000;
 
 export interface ServerOptions {
   port: number;
+  host?: string;
   dbPath: string;
   verifyTurnstile: TurnstileVerifier;
+  iceServers: IceServerSource;
   adminPassword: string | null;
   trustProxy: boolean;
+  /** Browser origins allowed to connect. null allows any (development). */
+  allowedOrigins: string[] | null;
   now?: () => number;
 }
 
@@ -61,7 +66,26 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
 
   const admin = createAdminHandler({ store, moderation, password: options.adminPassword, clientIp, onBan: enforce, now });
 
+  function originAllowed(origin: string | undefined): boolean {
+    return options.allowedOrigins === null || (!!origin && options.allowedOrigins.includes(origin));
+  }
+
   const http = createHttpServer((req, res) => {
+    const origin = req.headers.origin;
+    if (origin && options.allowedOrigins?.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+      return;
+    }
     admin(req, res)
       .then((handled) => {
         if (!handled) {
@@ -74,7 +98,12 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
         res.end();
       });
   });
-  const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({
+    server: http,
+    path: '/ws',
+    maxPayload: 64 * 1024,
+    verifyClient: (info: { origin: string }) => originAllowed(info.origin),
+  });
   const alive = new WeakSet<WebSocket>();
 
   function fail(client: Client, code: ErrorCode, message: string): void {
@@ -94,6 +123,10 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
       if (client.closed) return;
       if (!ok) return fail(client, 'verification_failed', 'Bot check failed. Please try again.');
       client.verified = true;
+      // TURN credentials go only to verified users, so bots cannot spend the relay quota.
+      const iceServers = await options.iceServers();
+      if (client.closed) return;
+      client.send({ type: 'ice_servers', iceServers });
     }
     matchmaker.join(client);
   }
@@ -228,6 +261,6 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
 
   return new Promise((resolve, reject) => {
     http.once('error', reject);
-    http.listen(options.port, () => resolve(server));
+    http.listen(options.port, options.host ?? '127.0.0.1', () => resolve(server));
   });
 }

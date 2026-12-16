@@ -4,14 +4,17 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createServer } from '../src/server.ts';
 import type { GistServer } from '../src/server.ts';
-import type { AdminReport, ClientMessage, ServerMessage } from '../../shared/protocol.ts';
+import type { AdminReport, ClientMessage, IceServer, ServerMessage } from '../../shared/protocol.ts';
+import type { ServerOptions } from '../src/server.ts';
 
 const PASSWORD = 'test-password';
+const ICE: IceServer[] = [{ urls: ['turn:turn.example:3478'], username: 'u', credential: 'c' }];
 
 class TestClient {
   ws: WebSocket;
   deviceId: string;
   closed: Promise<number>;
+  iceServers: IceServer[] | null = null;
   private inbox: ServerMessage[] = [];
   private waiters: Array<(m: ServerMessage) => void> = [];
 
@@ -21,6 +24,10 @@ class TestClient {
     this.closed = new Promise((resolve) => this.ws.once('close', (code) => resolve(code)));
     this.ws.on('message', (data) => {
       const msg = JSON.parse(data.toString()) as ServerMessage;
+      if (msg.type === 'ice_servers') {
+        this.iceServers = msg.iceServers;
+        return;
+      }
       const waiter = this.waiters.shift();
       if (waiter) waiter(msg);
       else this.inbox.push(msg);
@@ -46,27 +53,30 @@ class TestClient {
   }
 }
 
-async function start() {
+async function start(overrides: Partial<ServerOptions> = {}) {
   const server = await createServer({
     port: 0,
     dbPath: ':memory:',
     verifyTurnstile: async (token) => token === 'ok',
+    iceServers: async () => ICE,
     adminPassword: PASSWORD,
     trustProxy: true,
+    allowedOrigins: null,
+    ...overrides,
   });
-  const port = (server.http.address() as AddressInfo).port;
+  const base = `127.0.0.1:${(server.http.address() as AddressInfo).port}`;
   let n = 0;
   const connect = async (deviceId = `device-${++n}`, ip = `198.51.100.${n}`) => {
-    const client = new TestClient(`ws://localhost:${port}/ws`, deviceId, ip);
+    const client = new TestClient(`ws://${base}/ws`, deviceId, ip);
     await client.open();
     return client;
   };
   const api = (path: string, init: RequestInit = {}, password = PASSWORD) =>
-    fetch(`http://localhost:${port}${path}`, {
+    fetch(`http://${base}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${password}`, 'Content-Type': 'application/json' },
     });
-  return { server, connect, api };
+  return { server, connect, api, base };
 }
 
 async function pair(connect: () => Promise<TestClient>) {
@@ -80,8 +90,11 @@ async function pair(connect: () => Promise<TestClient>) {
   return [a, b] as const;
 }
 
-async function withServer(fn: (ctx: Awaited<ReturnType<typeof start>>) => Promise<void>) {
-  const ctx = await start();
+async function withServer(
+  fn: (ctx: Awaited<ReturnType<typeof start>>) => Promise<void>,
+  overrides: Partial<ServerOptions> = {},
+) {
+  const ctx = await start(overrides);
   try {
     await fn(ctx);
   } finally {
@@ -136,10 +149,40 @@ test('joining needs a valid bot-check token', () =>
 
     a.join('bad');
     assert.equal(((await a.next()) as { code: string }).code, 'verification_failed');
+    assert.equal(a.iceServers, null, 'no TURN credentials before the bot check');
 
     a.join('ok');
     assert.deepEqual(await a.next(), { type: 'waiting' });
+    assert.deepEqual(a.iceServers, ICE);
   }));
+
+test('only allowed origins can connect, and the admin API sends CORS headers for them', () =>
+  withServer(
+    async ({ base }) => {
+      const tryOrigin = (origin: string) =>
+        new Promise<boolean>((resolve) => {
+          const ws = new WebSocket(`ws://${base}/ws`, { origin });
+          ws.once('open', () => {
+            ws.close();
+            resolve(true);
+          });
+          ws.once('error', () => resolve(false));
+        });
+      assert.equal(await tryOrigin('https://gist.example'), true);
+      assert.equal(await tryOrigin('https://evil.example'), false);
+
+      const preflight = await fetch(`http://${base}/api/admin/reports`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://gist.example' },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://gist.example');
+
+      const health = await fetch(`http://${base}/health`);
+      assert.equal(await health.text(), 'ok');
+    },
+    { allowedOrigins: ['https://gist.example'] },
+  ));
 
 test('"minor" reports from two people kick the reported user, who cannot rejoin', () =>
   withServer(async ({ connect }) => {

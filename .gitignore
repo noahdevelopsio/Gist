@@ -5,3 +5,4 @@ dist/
 *.sqlite
 *.sqlite-*
 Gisty.md
+DEPLOY.md

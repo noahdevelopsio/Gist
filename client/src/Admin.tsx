@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { BAN_DURATIONS } from '../../shared/protocol.ts';
 import type { AdminBan, AdminReport, BanDuration } from '../../shared/protocol.ts';
+import { SERVER_URL } from './config.ts';
 
 const PASSWORD_KEY = 'gist.adminPassword';
 
 class AuthError extends Error {}
 
 async function api<T>(password: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/admin${path}`, {
+  const res = await fetch(`${SERVER_URL}/api/admin${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { Authorization: `Bearer ${password}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),

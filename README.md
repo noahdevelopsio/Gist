@@ -2,7 +2,7 @@
 
 Random one-on-one video and text chat for adults.
 
-Status: matching, video, text chat and the safety features (18+ gate, bot check, reports, bans, admin page, terms and rules) work on your own machine. Not built yet: deployment behind Cloudflare and the TURN relay.
+Status: matching, video, text chat and the safety features (18+ gate, bot check, reports, bans, admin page, terms and rules) work. Ready to deploy behind Cloudflare with the TURN relay, using the scripts in `deploy/`.
 
 ## Run it
 
@@ -36,11 +36,20 @@ Server (`server/.env`, see [server/.env.example](server/.env.example)):
 | `ADMIN_PASSWORD` | Optional; admin page is off without it | Required |
 | `TURNSTILE_SECRET` | Defaults to Cloudflare's always-pass test key | Required |
 | `TRUST_PROXY` | Leave empty | Required: `1`, so visitor IPs come from Cloudflare's `CF-Connecting-IP` header |
-| `DB_PATH` | `gist.sqlite` | Any writable path |
+| `ALLOWED_ORIGINS` | Leave empty (any origin) | Required: the website's address, e.g. `https://example.com` |
+| `TURN_KEY_ID`, `TURN_KEY_SECRET` | Optional; STUN only without them | Recommended: Cloudflare TURN key |
+| `HOST`, `PORT` | `127.0.0.1`, `8787` | Same |
+| `DB_PATH` | `gist.sqlite` | `/var/lib/gist/gist.sqlite` |
 
 The server refuses to start with `NODE_ENV=production` if a required setting is missing.
 
-Client (build-time, `client/.env`): `VITE_TURNSTILE_SITE_KEY` (defaults to Cloudflare's test key) and `VITE_CONTACT_EMAIL` (defaults to a placeholder; set the real appeals address before launch).
+Client (build-time, `client/.env` or Pages environment variables):
+
+| Setting | Default |
+| --- | --- |
+| `VITE_SERVER_URL` | Same origin as the page (development) |
+| `VITE_TURNSTILE_SITE_KEY` | Cloudflare's always-pass test key |
+| `VITE_CONTACT_EMAIL` | A placeholder: set the real appeals address before launch |
 
 ## Safety rules
 
@@ -62,15 +71,17 @@ server/src/moderation.ts   Report and ban rules
 server/src/db.ts           SQLite storage for reports and bans
 server/src/admin.ts        Admin API (/api/admin/*)
 server/src/turnstile.ts    Cloudflare Turnstile token check
+server/src/turn.ts         Cloudflare TURN credentials, sent only to users who passed the bot check
 client/src/session.ts      Camera, WebSocket and WebRTC connection
 client/src/App.tsx         Landing page with the 18+ gate, chat screen, banned screen
 client/src/Admin.tsx       Admin page
 client/src/pages.tsx       Terms and rules
+deploy/                    VPS setup and update scripts, systemd unit, production settings template
 ```
 
 ## Protocol
 
 Browser to server: `join`, `offer`, `answer`, `ice`, `message`, `next`, `stop`, `report`.
-Server to browser: `waiting`, `matched`, `offer`, `answer`, `ice`, `message`, `partner_left`, `banned`, `error`.
+Server to browser: `ice_servers`, `waiting`, `matched`, `offer`, `answer`, `ice`, `message`, `partner_left`, `banned`, `error`.
 
 Video never goes through the server. The server pairs people, passes WebRTC connection details (`offer`, `answer`, `ice`) between them, and relays text.

@@ -1,8 +1,9 @@
 import type { ClientMessage, IceCandidate, ReportReason, ServerMessage } from '../../shared/protocol.ts';
+import { SERVER_URL } from './config.ts';
 import { deviceId } from './identity.ts';
 
-// TODO: add Cloudflare TURN for users behind strict networks.
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+// Replaced by the server's list (with TURN) once the bot check passes.
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
 export type Status = 'idle' | 'starting' | 'waiting' | 'chatting' | 'partner_left' | 'disconnected' | 'banned';
 
@@ -40,8 +41,7 @@ const initialState: SessionState = {
 };
 
 function wsUrl(): string {
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${location.host}/ws`;
+  return `${SERVER_URL.replace(/^http/, 'ws')}/ws`;
 }
 
 export class GistSession {
@@ -49,6 +49,7 @@ export class GistSession {
   private listeners = new Set<() => void>();
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
+  private iceServers: RTCIceServer[] = DEFAULT_ICE_SERVERS;
   private pendingCandidates: IceCandidate[] = [];
   private lineId = 0;
   // Handle server messages in order so ICE never races ahead of its offer.
@@ -140,6 +141,9 @@ export class GistSession {
 
   private async handle(msg: ServerMessage): Promise<void> {
     switch (msg.type) {
+      case 'ice_servers':
+        this.iceServers = msg.iceServers;
+        break;
       case 'waiting':
         this.set({ status: 'waiting' });
         break;
@@ -192,7 +196,7 @@ export class GistSession {
   private async createPeer(initiator: boolean): Promise<void> {
     if (this.state.textOnly && this.state.peerTextOnly) return;
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     this.pc = pc;
 
     const local = this.state.localStream;
