@@ -56,7 +56,7 @@ function Landing({ notice }: { notice: string | null }) {
     <main id="main-content" className="landing wrap" tabIndex={-1}>
       <div className="hero">
         <div className="hero-copy" data-enter>
-          <h1>Random<br />video <span>chat.</span></h1>
+          <h1>Let’s <span>Gist.</span></h1>
           <p className="pitch">Meet one stranger at a time. Use video or text, and choose Next whenever you’re ready to move on.</p>
           <form className="start-form" onSubmit={start}>
             {notice && <p className="notice" role="alert">{notice}</p>}
