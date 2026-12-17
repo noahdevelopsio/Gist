@@ -80,7 +80,9 @@ export function Turnstile({ onToken }: { onToken: (token: string | null) => void
       <div ref={ref} className="turnstile-widget" />
       {(status === 'checking' || status === 'failed') && (
         <span className="verification-status" role="status">
-          {status === 'checking' ? 'Checking that you’re human…' : 'The verification check couldn’t load.'}
+          {status === 'checking'
+            ? 'Checking that you’re human…'
+            : 'Verification didn’t finish. Check your connection, or turn off VPN or ad blockers, then try again.'}
         </span>
       )}
       {status === 'failed' && (

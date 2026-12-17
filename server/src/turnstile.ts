@@ -8,7 +8,7 @@ export function cloudflareVerifier(secret: string): TurnstileVerifier {
     try {
       const body = new URLSearchParams({ secret, response: token });
       if (ip) body.set('remoteip', ip);
-      const res = await fetch(VERIFY_URL, { method: 'POST', body, signal: AbortSignal.timeout(5000) });
+      const res = await fetch(VERIFY_URL, { method: 'POST', body, signal: AbortSignal.timeout(10_000) });
       const data = (await res.json()) as { success?: boolean };
       return data.success === true;
     } catch {
