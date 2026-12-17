@@ -33,6 +33,33 @@ test('three reports from different people trigger a 24-hour ban', () => {
   assert.equal(moderation.activeBan(target), null, 'ban expires');
 });
 
+test('dismissed reports do not count toward an automatic ban', () => {
+  const { store, moderation, report } = setup();
+  report(1);
+  report(2);
+  moderation.dismissReport(store.listOpenReports()[0].id);
+  assert.equal(report(3), null);
+});
+
+test('purge deletes ended and lifted bans but keeps active ones', () => {
+  const { store, moderation, report, advance } = setup();
+  report(1);
+  report(2);
+  const expiring = report(3);
+  assert.ok(expiring);
+  const permanent = moderation.banFromReport(store.listOpenReports()[0].id, 'permanent');
+  assert.ok(permanent);
+  const lifted = store.addBan({ deviceId: 'other', ip: '', expiresAt: null, reason: 'admin', reportId: null }, 0);
+  moderation.liftBan(lifted.id);
+
+  store.purge(1_000_000);
+  assert.deepEqual(store.listActiveBans(1_000_000).map((b) => b.id).sort(), [expiring.id, permanent.id].sort());
+
+  advance(AUTO_BAN_DURATION_MS);
+  store.purge(1_000_000 + AUTO_BAN_DURATION_MS);
+  assert.deepEqual(store.listActiveBans(0).map((b) => b.id), [permanent.id], 'only the permanent ban is left');
+});
+
 test('repeated reports from the same person do not trigger a ban', () => {
   const { report } = setup();
   assert.equal(report(1), null);

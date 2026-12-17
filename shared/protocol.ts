@@ -50,6 +50,7 @@ export type ServerMessage =
   | { type: 'message'; text: string }
   | { type: 'partner_left' }
   | { type: 'banned'; until: number | null; underReview: boolean }
+  | { type: 'report_received' }
   | { type: 'error'; code: ErrorCode; message: string };
 
 /** Admin API (HTTP, JSON) */

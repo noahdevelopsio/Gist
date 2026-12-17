@@ -206,6 +206,9 @@ export class GistSession {
         this.release();
         this.set({ ...initialState, status: 'banned', ban: { until: msg.until, underReview: msg.underReview } });
         break;
+      case 'report_received':
+        this.set({ notice: 'Thanks. Your report was sent and the chat has ended.' });
+        break;
       case 'error':
         if (msg.code === 'verification_failed') this.stop(msg.message);
         else this.set({ notice: msg.message });

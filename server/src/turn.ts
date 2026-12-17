@@ -8,6 +8,8 @@ export const stunOnly: IceServerSource = async () => STUN_ONLY;
 
 const TTL_S = 8 * 60 * 60;
 const REFRESH_MS = 2 * 60 * 60 * 1000;
+// A call can last a while, so stop handing out credentials well before they expire.
+const EXPIRY_MARGIN_MS = 60 * 60 * 1000;
 
 /**
  * Short-lived Cloudflare TURN credentials, shared by all verified users and
@@ -33,7 +35,8 @@ export function cloudflareTurn(keyId: string, keySecret: string, now: () => numb
       return data.iceServers;
     } catch (err) {
       console.error('[turn] could not get credentials:', (err as Error).message);
-      return cached?.servers ?? STUN_ONLY;
+      // Old credentials still work until they expire; after that, STUN is all we can offer.
+      return cached && now() - cached.at < TTL_S * 1000 - EXPIRY_MARGIN_MS ? cached.servers : STUN_ONLY;
     } finally {
       pending = null;
     }

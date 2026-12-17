@@ -210,6 +210,24 @@ test('"minor" reports from two people kick the reported user, who cannot rejoin'
     assert.equal((await again.next()).type, 'banned');
   }));
 
+test('reporters are told whether their report was sent', () =>
+  withServer(async ({ connect }) => {
+    const [a] = await pair(connect);
+    a.send({ type: 'report', reason: 'spam' });
+    assert.deepEqual(await a.next(), { type: 'waiting' });
+    assert.deepEqual(await a.next(), { type: 'report_received' });
+
+    a.send({ type: 'report', reason: 'spam' });
+    assert.equal(((await a.next()) as { code: string }).code, 'not_in_chat');
+  }));
+
+test('after 10 wrong admin passwords even the right one is refused', () =>
+  withServer(async ({ api }) => {
+    for (let i = 0; i < 10; i++) assert.equal((await api('/api/admin/reports', {}, 'wrong')).status, 401);
+    assert.equal((await api('/api/admin/reports', {}, 'wrong')).status, 429);
+    assert.equal((await api('/api/admin/reports')).status, 429);
+  }));
+
 test('admin API: auth, report list with transcript, ban, lift', () =>
   withServer(async ({ connect, api }) => {
     assert.equal((await api('/api/admin/reports', {}, 'wrong')).status, 401);

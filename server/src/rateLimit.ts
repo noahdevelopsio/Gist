@@ -24,6 +24,12 @@ export class RateLimiter {
     return true;
   }
 
+  /** True if the key is at its limit, without recording a hit. */
+  blocked(key: string): boolean {
+    const now = this.now();
+    return (this.hits.get(key) ?? []).filter((t) => t > now - this.windowMs).length >= this.limit;
+  }
+
   prune(): void {
     const cutoff = this.now() - this.windowMs;
     for (const [key, times] of this.hits) {

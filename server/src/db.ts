@@ -93,12 +93,12 @@ export class Store {
     return Number(result.lastInsertRowid);
   }
 
-  /** Reporters are counted as different people only if both device and IP differ. */
+  /** Reporters are counted as different people only if both device and IP differ. Dismissed reports don't count. */
   distinctReporters(reportedDevice: string, since: number, reason?: ReportReason): number {
     const row = this.db
       .prepare(
         `SELECT MIN(COUNT(DISTINCT reporter_device), COUNT(DISTINCT reporter_ip)) AS n
-         FROM reports WHERE reported_device = :device AND created_at >= :since
+         FROM reports WHERE reported_device = :device AND created_at >= :since AND status != 'dismissed'
          AND (:reason IS NULL OR reason = :reason)`,
       )
       .get({ device: reportedDevice, since, reason: reason ?? null }) as Row;
@@ -172,7 +172,9 @@ export class Store {
     }));
   }
 
-  purgeOldReports(now: number): void {
+  /** Deletes reports past their retention period and bans that have ended or been lifted. */
+  purge(now: number): void {
     this.db.prepare('DELETE FROM reports WHERE created_at < ?').run(now - REPORT_RETENTION_MS);
+    this.db.prepare('DELETE FROM bans WHERE lifted_at IS NOT NULL OR expires_at <= ?').run(now);
   }
 }

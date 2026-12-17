@@ -53,7 +53,7 @@ export function createAdminHandler(deps: AdminDeps) {
     return expected !== null && timingSafeEqual(digest(given), expected);
   }
 
-  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/admin/')) return false;
 
@@ -61,10 +61,15 @@ export function createAdminHandler(deps: AdminDeps) {
       send(res, 503, { error: 'Admin is disabled: set ADMIN_PASSWORD.' });
       return true;
     }
+    // Locked out means locked out: even the right password is refused, so guessing gives nothing away.
     const ip = deps.clientIp(req);
+    if (failures.blocked(ip)) {
+      send(res, 429, { error: 'Too many attempts. Try later.' });
+      return true;
+    }
     if (!authorized(req)) {
-      const allowed = failures.hit(ip);
-      send(res, allowed ? 401 : 429, { error: allowed ? 'Wrong password.' : 'Too many attempts. Try later.' });
+      failures.hit(ip);
+      send(res, 401, { error: 'Wrong password.' });
       return true;
     }
 
@@ -104,5 +109,7 @@ export function createAdminHandler(deps: AdminDeps) {
         send(res, 404, { error: 'Not found.' });
         return true;
     }
-  };
+  }
+
+  return Object.assign(handle, { prune: () => failures.prune() });
 }

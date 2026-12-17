@@ -135,7 +135,10 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     const partner = client.partner;
     const lines = client.chat?.lines ?? [];
     matchmaker.next(client);
-    if (!partner || !reportLimiter.hit(client.deviceId)) return;
+    if (!partner) return fail(client, 'not_in_chat', 'The chat had already ended, so your report was not sent.');
+    if (!reportLimiter.hit(client.deviceId)) {
+      return fail(client, 'rate_limited', 'You have sent too many reports in the last hour, so this one was not sent.');
+    }
 
     const ban = moderation.report({
       reason,
@@ -147,6 +150,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
         at: l.at,
       })),
     });
+    client.send({ type: 'report_received' });
     if (ban) enforce(ban);
   }
 
@@ -239,11 +243,12 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   }, HEARTBEAT_MS);
 
   const cleanup = setInterval(() => {
-    store.purgeOldReports(now());
+    store.purge(now());
     joinLimiter.prune();
     reportLimiter.prune();
+    admin.prune();
   }, CLEANUP_MS);
-  store.purgeOldReports(now());
+  store.purge(now());
 
   const server: GistServer = {
     http,
