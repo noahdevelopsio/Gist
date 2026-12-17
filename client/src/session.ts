@@ -1,6 +1,6 @@
 import type { ClientMessage, IceCandidate, ReportReason, ServerMessage } from '../../shared/protocol.ts';
 import { SERVER_URL } from './config.ts';
-import { deviceId } from './identity.ts';
+import { clearPass, deviceId, savePass, verifiedPass } from './identity.ts';
 
 // Replaced by the server's list (with TURN) once the bot check passes.
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
@@ -105,8 +105,16 @@ export class GistSession {
 
     const ws = new WebSocket(wsUrl());
     this.ws = ws;
-    ws.onopen = () =>
-      this.send({ type: 'join', textOnly: this.state.textOnly, deviceId: deviceId(), turnstileToken });
+    ws.onopen = () => {
+      const pass = verifiedPass();
+      this.send({
+        type: 'join',
+        textOnly: this.state.textOnly,
+        deviceId: deviceId(),
+        turnstileToken,
+        ...(pass ? { pass } : {}),
+      });
+    };
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data as string) as ServerMessage;
       this.queue = this.queue.then(() => this.handle(msg)).catch((err) => console.error(err));
@@ -160,6 +168,9 @@ export class GistSession {
     switch (msg.type) {
       case 'ice_servers':
         this.iceServers = msg.iceServers;
+        break;
+      case 'pass':
+        savePass(msg.pass, msg.expiresAt);
         break;
       case 'waiting':
         this.set({ status: 'waiting' });
@@ -218,7 +229,11 @@ export class GistSession {
         this.set({ notice: 'Thanks. Your report was sent and the chat has ended.' });
         break;
       case 'error':
-        if (msg.code === 'verification_failed') this.stop(msg.message);
+        if (msg.code === 'verification_failed') {
+          // A rejected pass (expired, new network, server restarted) means a fresh check on the home page.
+          clearPass();
+          this.stop(msg.message);
+        }
         else this.set({ notice: msg.message });
         break;
     }

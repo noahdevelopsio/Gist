@@ -15,6 +15,7 @@ class TestClient {
   deviceId: string;
   closed: Promise<number>;
   iceServers: IceServer[] | null = null;
+  pass: string | null = null;
   private inbox: ServerMessage[] = [];
   private waiters: Array<(m: ServerMessage) => void> = [];
 
@@ -26,6 +27,10 @@ class TestClient {
       const msg = JSON.parse(data.toString()) as ServerMessage;
       if (msg.type === 'ice_servers') {
         this.iceServers = msg.iceServers;
+        return;
+      }
+      if (msg.type === 'pass') {
+        this.pass = msg.pass;
         return;
       }
       const waiter = this.waiters.shift();
@@ -154,6 +159,31 @@ test('joining needs a valid bot-check token', () =>
     a.join('ok');
     assert.deepEqual(await a.next(), { type: 'waiting' });
     assert.deepEqual(a.iceServers, ICE);
+  }));
+
+test('a verified pass lets the same device skip the bot check on a new connection', () =>
+  withServer(async ({ connect }) => {
+    const first = await connect('device-pass', '198.51.100.77');
+    first.join();
+    assert.deepEqual(await first.next(), { type: 'waiting' });
+    assert.ok(first.pass, 'a pass is issued after the bot check');
+    first.ws.close();
+    await first.closed;
+
+    const back = await connect('device-pass', '198.51.100.77');
+    back.send({ type: 'join', textOnly: false, deviceId: back.deviceId, turnstileToken: '', pass: first.pass });
+    assert.deepEqual(await back.next(), { type: 'waiting' });
+    assert.deepEqual(back.iceServers, ICE, 'TURN details still sent');
+
+    const otherDevice = await connect('device-thief', '198.51.100.77');
+    otherDevice.send({ type: 'join', textOnly: false, deviceId: otherDevice.deviceId, turnstileToken: '', pass: first.pass });
+    const refused = (await otherDevice.next()) as { code: string; message: string };
+    assert.equal(refused.code, 'verification_failed');
+    assert.match(refused.message, /expired/);
+
+    const otherIp = await connect('device-pass', '203.0.113.5');
+    otherIp.send({ type: 'join', textOnly: false, deviceId: otherIp.deviceId, turnstileToken: '', pass: first.pass });
+    assert.equal(((await otherIp.next()) as { code: string }).code, 'verification_failed');
   }));
 
 test('only allowed origins can connect, and the admin API sends CORS headers for them', () =>

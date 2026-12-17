@@ -20,3 +20,25 @@ export function ageConfirmed(): boolean {
 export function confirmAge(): void {
   localStorage.setItem(AGE_KEY, String(Date.now()));
 }
+
+const PASS_KEY = 'gist.verifiedPass';
+// Treat the pass as gone a minute early, so it doesn't expire between showing Start and pressing it.
+const PASS_MARGIN_MS = 60_000;
+
+/** The server's "already passed the bot check" pass, kept for this tab only. */
+export function verifiedPass(): string | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(PASS_KEY) ?? 'null') as { pass: string; expiresAt: number } | null;
+    return saved && saved.expiresAt - PASS_MARGIN_MS > Date.now() ? saved.pass : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePass(pass: string, expiresAt: number): void {
+  sessionStorage.setItem(PASS_KEY, JSON.stringify({ pass, expiresAt }));
+}
+
+export function clearPass(): void {
+  sessionStorage.removeItem(PASS_KEY);
+}

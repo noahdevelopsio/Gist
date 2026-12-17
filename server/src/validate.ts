@@ -46,10 +46,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
 
   switch (data.type) {
     case 'join': {
-      const { textOnly, deviceId, turnstileToken } = data;
+      const { textOnly, deviceId, turnstileToken, pass } = data;
       if (typeof textOnly !== 'boolean' || typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) return null;
       if (typeof turnstileToken !== 'string' || turnstileToken.length > MAX_TOKEN_LENGTH) return null;
-      return { type: 'join', textOnly, deviceId, turnstileToken };
+      if (pass === undefined || pass === null) return { type: 'join', textOnly, deviceId, turnstileToken };
+      if (typeof pass !== 'string' || pass.length > MAX_TOKEN_LENGTH) return null;
+      return { type: 'join', textOnly, deviceId, turnstileToken, pass };
     }
     case 'offer':
     case 'answer':

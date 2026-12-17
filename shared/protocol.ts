@@ -28,7 +28,7 @@ export interface IceServer {
 
 /** Browser -> server */
 export type ClientMessage =
-  | { type: 'join'; textOnly: boolean; deviceId: string; turnstileToken: string }
+  | { type: 'join'; textOnly: boolean; deviceId: string; turnstileToken: string; pass?: string }
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }
   | { type: 'ice'; candidate: IceCandidate }
@@ -42,6 +42,7 @@ export type ErrorCode = 'bad_message' | 'rate_limited' | 'not_in_chat' | 'verifi
 /** Server -> browser */
 export type ServerMessage =
   | { type: 'ice_servers'; iceServers: IceServer[] }
+  | { type: 'pass'; pass: string; expiresAt: number }
   | { type: 'waiting' }
   | { type: 'matched'; initiator: boolean; peerTextOnly: boolean }
   | { type: 'offer'; sdp: string }

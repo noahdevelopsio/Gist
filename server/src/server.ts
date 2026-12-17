@@ -9,6 +9,7 @@ import { Store } from './db.ts';
 import { Matchmaker, recordLine } from './matchmaker.ts';
 import type { Peer } from './matchmaker.ts';
 import { Moderation, identifyingIp } from './moderation.ts';
+import { createPasses } from './pass.ts';
 import { RateLimiter } from './rateLimit.ts';
 import type { IceServerSource } from './turn.ts';
 import type { TurnstileVerifier } from './turnstile.ts';
@@ -50,6 +51,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   const store = new Store(options.dbPath);
   const moderation = new Moderation(store, now);
   const matchmaker = new Matchmaker({ now });
+  const passes = createPasses(now);
   const clients = new Set<Client>();
   const joinLimiter = new RateLimiter(30, 60_000, now);
   const reportLimiter = new RateLimiter(10, 60 * 60_000, now);
@@ -121,10 +123,18 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     if (ban) return client.kick(ban);
 
     if (!client.verified) {
-      const ok = await options.verifyTurnstile(msg.turnstileToken, identifyingIp(client.ip) ?? '');
+      const ip = identifyingIp(client.ip) ?? '';
+      const hasPass = !!msg.pass && passes.check(msg.pass, msg.deviceId, ip);
+      const ok = hasPass || (await options.verifyTurnstile(msg.turnstileToken, ip));
       if (client.closed) return;
-      if (!ok) return fail(client, 'verification_failed', 'Bot check failed. Please try again.');
+      if (!ok) {
+        const expired = !!msg.pass && !msg.turnstileToken;
+        return fail(client, 'verification_failed', expired
+          ? 'Your verification expired. Please confirm you’re human again.'
+          : 'Bot check failed. Please try again.');
+      }
       client.verified = true;
+      if (!hasPass) client.send({ type: 'pass', ...passes.issue(msg.deviceId, ip) });
       // TURN credentials go only to verified users, so bots cannot spend the relay quota.
       const iceServers = await options.iceServers();
       if (client.closed) return;
