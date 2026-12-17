@@ -28,9 +28,11 @@ export interface ReportTarget {
   reportedIp: string;
 }
 
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS reports (
-    id INTEGER PRIMARY KEY,
+// AUTOINCREMENT so IDs are never reused after rows are purged: an admin page left
+// open must never act on a newer report or ban that inherited an old ID.
+const TABLES = {
+  reports: `(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at INTEGER NOT NULL,
     reason TEXT NOT NULL,
     reporter_device TEXT NOT NULL,
@@ -39,11 +41,9 @@ const SCHEMA = `
     reported_ip TEXT NOT NULL,
     messages TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open'
-  );
-  CREATE INDEX IF NOT EXISTS reports_reported ON reports (reported_device, created_at);
-
-  CREATE TABLE IF NOT EXISTS bans (
-    id INTEGER PRIMARY KEY,
+  )`,
+  bans: `(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at INTEGER NOT NULL,
     device_id TEXT NOT NULL,
     ip TEXT NOT NULL,
@@ -51,10 +51,16 @@ const SCHEMA = `
     reason TEXT NOT NULL,
     report_id INTEGER,
     lifted_at INTEGER
-  );
+  )`,
+};
+
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS reports_reported ON reports (reported_device, created_at);
   CREATE INDEX IF NOT EXISTS bans_device ON bans (device_id);
   CREATE INDEX IF NOT EXISTS bans_ip ON bans (ip);
 `;
+
+const SCHEMA_VERSION = 1;
 
 const ACTIVE_BAN = 'lifted_at IS NULL AND (expires_at IS NULL OR expires_at > :now)';
 
@@ -76,7 +82,37 @@ export class Store {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL;');
-    this.db.exec(SCHEMA);
+    for (const [name, columns] of Object.entries(TABLES)) {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS ${name} ${columns}`);
+    }
+    this.migrate();
+    this.db.exec(INDEXES);
+  }
+
+  /** Version 1: rebuild tables made before AUTOINCREMENT, keeping every row and ID. */
+  private migrate(): void {
+    const version = (this.db.prepare('PRAGMA user_version').get() as Row).user_version as number;
+    if (version >= SCHEMA_VERSION) return;
+
+    this.db.exec('BEGIN');
+    try {
+      for (const [name, columns] of Object.entries(TABLES)) {
+        const row = this.db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) as Row;
+        if (/AUTOINCREMENT/i.test(row.sql as string)) continue;
+        const names = (this.db.prepare(`PRAGMA table_info(${name})`).all() as Row[]).map((c) => c.name).join(', ');
+        this.db.exec(`
+          CREATE TABLE ${name}_new ${columns};
+          INSERT INTO ${name}_new (${names}) SELECT ${names} FROM ${name};
+          DROP TABLE ${name};
+          ALTER TABLE ${name}_new RENAME TO ${name};
+        `);
+      }
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   close(): void {

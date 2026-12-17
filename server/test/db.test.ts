@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Store } from '../src/db.ts';
+
+const ban = (deviceId: string) => ({ deviceId, ip: '', expiresAt: null, reason: 'admin' as const, reportId: null });
+
+test('IDs of deleted bans are never given to new bans', () => {
+  const store = new Store(':memory:');
+  store.addBan(ban('a'), 0);
+  const newest = store.addBan(ban('b'), 0);
+  store.liftBan(newest.id, 1);
+  store.purge(2);
+  assert.ok(store.addBan(ban('c'), 3).id > newest.id);
+});
+
+test('an existing database is migrated without losing rows or reusing IDs', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gist-db-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'gist.sqlite');
+
+  // The schema as it was before IDs were made permanent.
+  const old = new DatabaseSync(path);
+  old.exec(`
+    CREATE TABLE reports (id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, reason TEXT NOT NULL,
+      reporter_device TEXT NOT NULL, reporter_ip TEXT NOT NULL, reported_device TEXT NOT NULL,
+      reported_ip TEXT NOT NULL, messages TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open');
+    CREATE TABLE bans (id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, device_id TEXT NOT NULL,
+      ip TEXT NOT NULL, expires_at INTEGER, reason TEXT NOT NULL, report_id INTEGER, lifted_at INTEGER);
+    INSERT INTO reports VALUES (7, 100, 'spam', 'r', 'r-ip', 'x', 'x-ip', '[]', 'open');
+    INSERT INTO bans VALUES (5, 100, 'x', '203.0.113.1', NULL, 'admin', 7, NULL);
+  `);
+  old.close();
+
+  const store = new Store(path);
+  const reports = store.listOpenReports();
+  assert.deepEqual(reports.map((r) => [r.id, r.reason, r.reportedDevice]), [[7, 'spam', 'x']]);
+  const bans = store.listActiveBans(200);
+  assert.deepEqual(bans.map((b) => [b.id, b.deviceId, b.ip, b.reportId]), [[5, 'x', '203.0.113.1', 7]]);
+  assert.ok(store.findActiveBan('x', null, 200), 'migrated ban still enforced');
+
+  store.liftBan(5, 300);
+  store.purge(400);
+  assert.equal(store.addBan(ban('y'), 500).id, 6, 'ID 5 is not reused after being purged');
+  store.close();
+
+  const again = new Store(path);
+  assert.equal(again.addBan(ban('z'), 600).id, 7, 'reopening does not migrate twice');
+  again.close();
+});
