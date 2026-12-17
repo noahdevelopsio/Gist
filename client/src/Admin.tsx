@@ -156,12 +156,36 @@ export function Admin() {
   const [now, setNow] = useState(Date.now);
   const deviceRef = useRef<HTMLElement>(null);
 
-  const loadDevice = useCallback(async (pw: string, id: string) => {
-    setDevice(await api<AdminDeviceHistory>(pw, `/device?id=${encodeURIComponent(id)}`));
+  // Each open, refresh or close starts a new request number; only the latest one's answer is shown,
+  // so a slow response can't replace a newer choice or reopen a closed panel.
+  const deviceRequest = useRef(0);
+  // The device the moderator chose last, read when a refresh starts rather than when an action
+  // was clicked, so a refresh after Lift can't bring back a panel that was closed or switched since.
+  const selectedDevice = useRef<string | null>(null);
+
+  /** False if a newer request or a close made this one stale. */
+  const loadDevice = useCallback(async (pw: string, id: string): Promise<boolean> => {
+    const request = ++deviceRequest.current;
+    try {
+      const history = await api<AdminDeviceHistory>(pw, `/device?id=${encodeURIComponent(id)}`);
+      if (request !== deviceRequest.current) return false;
+      setDevice(history);
+      return true;
+    } catch (err) {
+      if (request !== deviceRequest.current) return false;
+      throw err;
+    }
   }, []);
 
-  const load = useCallback(async (pw: string, deviceId?: string) => {
+  const closeDevice = () => {
+    selectedDevice.current = null;
+    deviceRequest.current++;
+    setDevice(null);
+  };
+
+  const load = useCallback(async (pw: string) => {
     setLoading(true);
+    const deviceId = selectedDevice.current;
     try {
       const [r, done, b, s] = await Promise.all([
         api<AdminReport[]>(pw, '/reports'),
@@ -208,8 +232,9 @@ export function Admin() {
   }, [loggedIn, password]);
 
   const openDevice = async (id: string) => {
+    selectedDevice.current = id;
     try {
-      await loadDevice(password, id);
+      if (!(await loadDevice(password, id))) return;
       setError(null);
       requestAnimationFrame(() => deviceRef.current?.focus());
     } catch (err) {
@@ -224,7 +249,7 @@ export function Admin() {
       setError((err as Error).message);
       return;
     }
-    await load(password, device?.deviceId);
+    await load(password);
   };
   const lift = (b: AdminBan) => act(`/bans/${b.id}/lift`, { createdAt: b.createdAt });
 
@@ -262,7 +287,7 @@ export function Admin() {
       <header className="admin-header">
         <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
         <h1>Moderation</h1>
-        <button onClick={() => load(password, device?.deviceId)} disabled={loading}>
+        <button onClick={() => load(password)} disabled={loading}>
           <Icon name="refresh" /> {loading ? 'Refreshing…' : 'Refresh'}
         </button>
       </header>
@@ -282,7 +307,7 @@ export function Admin() {
         <section className="admin-section device-history" aria-labelledby="device-title" ref={deviceRef} tabIndex={-1}>
           <header className="device-header">
             <h2 id="device-title">Device {short(device.deviceId)}</h2>
-            <button type="button" className="icon-button" onClick={() => setDevice(null)} aria-label="Close device history">
+            <button type="button" className="icon-button" onClick={closeDevice} aria-label="Close device history">
               <Icon name="close" />
             </button>
           </header>

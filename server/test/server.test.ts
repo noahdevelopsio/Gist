@@ -281,7 +281,7 @@ test('"minor" reports send a push alert without personal details', () => {
       assert.equal(alerts.length, 1);
       assert.ok(!alerts[0].includes(b.deviceId) && !alerts[0].includes(c.deviceId));
     },
-    { alert: (title, message) => alerts.push(`${title} ${message}`) },
+    { alert: (kind, title, message) => alerts.push(`${kind} ${title} ${message}`) },
   );
 });
 
