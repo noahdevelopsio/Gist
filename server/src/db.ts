@@ -23,6 +23,15 @@ export interface NewBan {
   reportId: number | null;
 }
 
+/**
+ * How moderators name a report or ban. IDs from before the AUTOINCREMENT migration may be
+ * reused, so an action also has to match the creation time the admin page was shown.
+ */
+export interface RecordRef {
+  id: number;
+  createdAt: number;
+}
+
 export interface ReportTarget {
   reportedDevice: string;
   reportedIp: string;
@@ -161,8 +170,12 @@ export class Store {
     return row ? toBan(row) : null;
   }
 
-  liftBan(id: number, now: number): boolean {
-    return this.db.prepare('UPDATE bans SET lifted_at = ? WHERE id = ? AND lifted_at IS NULL').run(now, id).changes > 0;
+  liftBan(ref: RecordRef, now: number): boolean {
+    return (
+      this.db
+        .prepare('UPDATE bans SET lifted_at = ? WHERE id = ? AND created_at = ? AND lifted_at IS NULL')
+        .run(now, ref.id, ref.createdAt).changes > 0
+    );
   }
 
   liftReviewBans(deviceId: string, now: number): void {
@@ -176,15 +189,33 @@ export class Store {
     return (rows as Row[]).map(toBan);
   }
 
-  getReportTarget(id: number): ReportTarget | null {
-    const row = this.db.prepare('SELECT reported_device, reported_ip FROM reports WHERE id = ?').get(id) as
-      | Row
-      | undefined;
+  getReportTarget(ref: RecordRef): ReportTarget | null {
+    const row = this.db
+      .prepare('SELECT reported_device, reported_ip FROM reports WHERE id = ? AND created_at = ?')
+      .get(ref.id, ref.createdAt) as Row | undefined;
     return row ? { reportedDevice: row.reported_device as string, reportedIp: row.reported_ip as string } : null;
   }
 
-  setReportStatus(id: number, status: AdminReport['status']): boolean {
-    return this.db.prepare('UPDATE reports SET status = ? WHERE id = ?').run(status, id).changes > 0;
+  /** Closes an open report. False if it is gone or already resolved. */
+  resolveReport(ref: RecordRef, status: Exclude<AdminReport['status'], 'open'>): boolean {
+    return (
+      this.db
+        .prepare(`UPDATE reports SET status = ? WHERE id = ? AND created_at = ? AND status = 'open'`)
+        .run(status, ref.id, ref.createdAt).changes > 0
+    );
+  }
+
+  /** Runs fn atomically: if it throws, none of its writes are kept. */
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   /** Open reports, "minor" first, then newest first. */

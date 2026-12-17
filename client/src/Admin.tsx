@@ -61,7 +61,7 @@ export function Admin() {
     if (savedPassword) load(savedPassword);
   }, [load, savedPassword]);
 
-  const act = async (path: string, body: unknown = {}) => {
+  const act = async (path: string, body: { createdAt: number; duration?: BanDuration }) => {
     try {
       await api(password, path, body);
       await load(password);
@@ -134,11 +134,12 @@ export function Admin() {
             )}
             <div className="actions">
               {BAN_DURATIONS.map((d: BanDuration) => (
-                <button key={d} className="danger" onClick={() => act(`/reports/${r.id}/ban`, { duration: d })}>
+                <button key={d} className="danger"
+                  onClick={() => act(`/reports/${r.id}/ban`, { createdAt: r.createdAt, duration: d })}>
                   Ban {d}
                 </button>
               ))}
-              <button onClick={() => act(`/reports/${r.id}/dismiss`)}>Dismiss</button>
+              <button onClick={() => act(`/reports/${r.id}/dismiss`, { createdAt: r.createdAt })}>Dismiss</button>
             </div>
           </article>
         ))}
@@ -166,7 +167,7 @@ export function Admin() {
                     <td>{when(b.createdAt)}</td>
                     <td>{b.expiresAt ? when(b.expiresAt) : b.reason === 'minor_review' ? 'review' : 'permanent'}</td>
                     <td>
-                      <button onClick={() => act(`/bans/${b.id}/lift`)}>Lift</button>
+                      <button onClick={() => act(`/bans/${b.id}/lift`, { createdAt: b.createdAt })}>Lift</button>
                     </td>
                   </tr>
                 ))}

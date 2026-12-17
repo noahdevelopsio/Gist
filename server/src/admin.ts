@@ -76,23 +76,38 @@ export function createAdminHandler(deps: AdminDeps) {
     const route = `${req.method} ${url.pathname.replace(/\/\d+(?=\/|$)/, '/:id')}`;
     const id = Number(url.pathname.match(/\/(\d+)(?=\/|$)/)?.[1]);
 
+    if (req.method === 'GET') {
+      if (route === 'GET /api/admin/reports') send(res, 200, deps.store.listOpenReports());
+      else if (route === 'GET /api/admin/bans') send(res, 200, deps.store.listActiveBans(deps.now()));
+      else send(res, 404, { error: 'Not found.' });
+      return true;
+    }
+
+    const body = await readJson(req);
+    if (!body) {
+      send(res, 400, { error: 'Invalid request body.' });
+      return true;
+    }
+    // Pages from before createdAt was sent can't prove which record they mean.
+    const createdAt = body.createdAt;
+    if (typeof createdAt !== 'number' || !Number.isSafeInteger(createdAt)) {
+      send(res, 409, { error: 'This page is out of date. Refresh it and try again.' });
+      return true;
+    }
+    const ref = { id, createdAt };
+    const gone = (what: string) =>
+      send(res, 404, { error: `${what} was already handled or no longer exists. Refresh the page.` });
+
     switch (route) {
-      case 'GET /api/admin/reports':
-        send(res, 200, deps.store.listOpenReports());
-        return true;
-      case 'GET /api/admin/bans':
-        send(res, 200, deps.store.listActiveBans(deps.now()));
-        return true;
       case 'POST /api/admin/reports/:id/ban': {
-        const body = await readJson(req);
-        const duration = body?.duration as BanDuration;
+        const duration = body.duration as BanDuration;
         if (!BAN_DURATIONS.includes(duration)) {
           send(res, 400, { error: 'duration must be 24h, 7d or permanent.' });
           return true;
         }
-        const ban = deps.moderation.banFromReport(id, duration);
+        const ban = deps.moderation.banFromReport(ref, duration);
         if (!ban) {
-          send(res, 404, { error: 'Report not found.' });
+          gone('This report');
           return true;
         }
         deps.onBan(ban);
@@ -100,10 +115,12 @@ export function createAdminHandler(deps: AdminDeps) {
         return true;
       }
       case 'POST /api/admin/reports/:id/dismiss':
-        send(res, deps.moderation.dismissReport(id) ? 200 : 404, {});
+        if (deps.moderation.dismissReport(ref)) send(res, 200, {});
+        else gone('This report');
         return true;
       case 'POST /api/admin/bans/:id/lift':
-        send(res, deps.moderation.liftBan(id) ? 200 : 404, {});
+        if (deps.moderation.liftBan(ref)) send(res, 200, {});
+        else gone('This ban');
         return true;
       default:
         send(res, 404, { error: 'Not found.' });

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createServer } from '../src/server.ts';
 import type { GistServer } from '../src/server.ts';
-import type { AdminReport, ClientMessage, IceServer, ServerMessage } from '../../shared/protocol.ts';
+import type { AdminBan, AdminReport, ClientMessage, IceServer, ServerMessage } from '../../shared/protocol.ts';
 import type { ServerOptions } from '../src/server.ts';
 
 const PASSWORD = 'test-password';
@@ -276,17 +276,27 @@ test('admin API: auth, report list with transcript, ban, lift', () =>
       [['reported', 'rude message']],
     );
 
-    const banRes = await api(`/api/admin/reports/${reports[0].id}/ban`, {
+    const banPath = `/api/admin/reports/${reports[0].id}/ban`;
+    const outdated = await api(banPath, { method: 'POST', body: JSON.stringify({ duration: '7d' }) });
+    assert.equal(outdated.status, 409, 'a page that does not send createdAt is refused');
+    const wrongTime = await api(banPath, {
       method: 'POST',
-      body: JSON.stringify({ duration: '7d' }),
+      body: JSON.stringify({ createdAt: reports[0].createdAt - 1, duration: '7d' }),
+    });
+    assert.equal(wrongTime.status, 404);
+
+    const banRes = await api(banPath, {
+      method: 'POST',
+      body: JSON.stringify({ createdAt: reports[0].createdAt, duration: '7d' }),
     });
     assert.equal(banRes.status, 200);
-    const ban = (await banRes.json()) as { id: number };
+    const ban = (await banRes.json()) as AdminBan;
     assert.equal((await b.next()).type, 'banned');
     await b.closed;
 
     assert.equal((await (await api('/api/admin/reports')).json()).length, 0);
-    assert.equal((await api(`/api/admin/bans/${ban.id}/lift`, { method: 'POST' })).status, 200);
+    const lift = { method: 'POST', body: JSON.stringify({ createdAt: ban.createdAt }) };
+    assert.equal((await api(`/api/admin/bans/${ban.id}/lift`, lift)).status, 200);
 
     const back = await connect(b.deviceId);
     back.join();

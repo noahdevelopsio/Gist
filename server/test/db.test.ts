@@ -12,7 +12,7 @@ test('IDs of deleted bans are never given to new bans', () => {
   const store = new Store(':memory:');
   store.addBan(ban('a'), 0);
   const newest = store.addBan(ban('b'), 0);
-  store.liftBan(newest.id, 1);
+  store.liftBan(newest, 1);
   store.purge(2);
   assert.ok(store.addBan(ban('c'), 3).id > newest.id);
 });
@@ -42,7 +42,7 @@ test('an existing database is migrated without losing rows or reusing IDs', (t) 
   assert.deepEqual(bans.map((b) => [b.id, b.deviceId, b.ip, b.reportId]), [[5, 'x', '203.0.113.1', 7]]);
   assert.ok(store.findActiveBan('x', null, 200), 'migrated ban still enforced');
 
-  store.liftBan(5, 300);
+  store.liftBan({ id: 5, createdAt: 100 }, 300);
   store.purge(400);
   assert.equal(store.addBan(ban('y'), 500).id, 6, 'ID 5 is not reused after being purged');
   store.close();
@@ -50,4 +50,12 @@ test('an existing database is migrated without losing rows or reusing IDs', (t) 
   const again = new Store(path);
   assert.equal(again.addBan(ban('z'), 600).id, 7, 'reopening does not migrate twice');
   again.close();
+});
+
+test('an action naming a reused ID with an old creation time does nothing', () => {
+  const store = new Store(':memory:');
+  const reused = store.addBan(ban('new'), 500);
+  assert.equal(store.liftBan({ id: reused.id, createdAt: 100 }, 600), false);
+  assert.ok(store.findActiveBan('new', null, 600));
+  assert.equal(store.liftBan(reused, 600), true);
 });

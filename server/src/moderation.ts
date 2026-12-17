@@ -1,6 +1,6 @@
 import type { AdminBan, AdminReport, BanDuration, ReportReason } from '../../shared/protocol.ts';
 import { REPORT_RETENTION_MS } from './db.ts';
-import type { Store } from './db.ts';
+import type { RecordRef, Store } from './db.ts';
 
 const HOUR = 60 * 60 * 1000;
 export const AUTO_BAN_REPORTERS = 3;
@@ -78,26 +78,30 @@ export class Moderation {
     return null;
   }
 
-  banFromReport(reportId: number, duration: BanDuration): AdminBan | null {
-    const target = this.store.getReportTarget(reportId);
-    if (!target) return null;
-    const now = this.now();
-    this.store.liftReviewBans(target.reportedDevice, now);
-    this.store.setReportStatus(reportId, 'banned');
-    const expiresAt = DURATIONS[duration] === null ? null : now + DURATIONS[duration];
-    return this.ban({ deviceId: target.reportedDevice, ip: target.reportedIp }, expiresAt, 'admin', reportId);
+  /** Null if the report is gone or already resolved, so a double click can't make a second ban. */
+  banFromReport(report: RecordRef, duration: BanDuration): AdminBan | null {
+    return this.store.transaction(() => {
+      const target = this.store.getReportTarget(report);
+      if (!target || !this.store.resolveReport(report, 'banned')) return null;
+      const now = this.now();
+      this.store.liftReviewBans(target.reportedDevice, now);
+      const expiresAt = DURATIONS[duration] === null ? null : now + DURATIONS[duration];
+      return this.ban({ deviceId: target.reportedDevice, ip: target.reportedIp }, expiresAt, 'admin', report.id);
+    });
   }
 
   /** Dismissing a report also ends any review suspension of the same user. */
-  dismissReport(reportId: number): boolean {
-    const target = this.store.getReportTarget(reportId);
-    if (!target) return false;
-    this.store.liftReviewBans(target.reportedDevice, this.now());
-    return this.store.setReportStatus(reportId, 'dismissed');
+  dismissReport(report: RecordRef): boolean {
+    return this.store.transaction(() => {
+      const target = this.store.getReportTarget(report);
+      if (!target || !this.store.resolveReport(report, 'dismissed')) return false;
+      this.store.liftReviewBans(target.reportedDevice, this.now());
+      return true;
+    });
   }
 
-  liftBan(banId: number): boolean {
-    return this.store.liftBan(banId, this.now());
+  liftBan(ban: RecordRef): boolean {
+    return this.store.liftBan(ban, this.now());
   }
 
   private ban(who: Identity, expiresAt: number | null, reason: AdminBan['reason'], reportId: number): AdminBan {

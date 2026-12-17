@@ -37,7 +37,7 @@ test('dismissed reports do not count toward an automatic ban', () => {
   const { store, moderation, report } = setup();
   report(1);
   report(2);
-  moderation.dismissReport(store.listOpenReports()[0].id);
+  moderation.dismissReport(store.listOpenReports()[0]);
   assert.equal(report(3), null);
 });
 
@@ -47,10 +47,10 @@ test('purge deletes ended and lifted bans but keeps active ones', () => {
   report(2);
   const expiring = report(3);
   assert.ok(expiring);
-  const permanent = moderation.banFromReport(store.listOpenReports()[0].id, 'permanent');
+  const permanent = moderation.banFromReport(store.listOpenReports()[0], 'permanent');
   assert.ok(permanent);
   const lifted = store.addBan({ deviceId: 'other', ip: '', expiresAt: null, reason: 'admin', reportId: null }, 0);
-  moderation.liftBan(lifted.id);
+  moderation.liftBan(lifted);
 
   store.purge(1_000_000);
   assert.deepEqual(store.listActiveBans(1_000_000).map((b) => b.id).sort(), [expiring.id, permanent.id].sort());
@@ -84,7 +84,7 @@ test('"minor" reports from two different people suspend the user until reviewed'
   assert.equal(ban.expiresAt, null);
 
   const [first] = store.listOpenReports();
-  moderation.dismissReport(first.id);
+  moderation.dismissReport(first);
   assert.equal(moderation.activeBan(target), null, 'dismissing either report lifts the suspension');
 });
 
@@ -117,15 +117,25 @@ test('admin ban from a report replaces the review suspension', () => {
   report(1, 'minor');
   report(2, 'minor');
   const [open] = store.listOpenReports();
-  const ban = moderation.banFromReport(open.id, '7d');
+  const ban = moderation.banFromReport(open, '7d');
   assert.ok(ban);
   assert.equal(ban.reason, 'admin');
   assert.equal(store.listActiveBans(Date.now()).filter((b) => b.reason === 'minor_review').length, 0);
 
   advance(6 * 24 * 60 * 60 * 1000);
   assert.ok(moderation.activeBan(target));
-  moderation.liftBan(ban.id);
+  moderation.liftBan(ban);
   assert.equal(moderation.activeBan(target), null);
+});
+
+test('a report can only be resolved once', () => {
+  const { store, moderation, report } = setup();
+  report(1);
+  const [open] = store.listOpenReports();
+  assert.ok(moderation.banFromReport(open, '24h'));
+  assert.equal(moderation.banFromReport(open, 'permanent'), null, 'second ban is refused');
+  assert.equal(moderation.dismissReport(open), false, 'dismissing after a ban is refused');
+  assert.equal(store.listActiveBans(0).length, 1);
 });
 
 test('loopback addresses are never banned', () => {
