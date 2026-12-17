@@ -34,11 +34,14 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return scriptPromise;
 }
 
+// Start downloading as soon as the app loads, not when the form appears.
+loadTurnstile().catch(() => {});
+
 /** Cloudflare's bot check. Calls onToken with a fresh token, or null when it expires or fails. */
 export function Turnstile({ onToken }: { onToken: (token: string | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const callback = useRef(onToken);
-  const [status, setStatus] = useState<'checking' | 'ready' | 'failed'>('checking');
+  const [status, setStatus] = useState<'checking' | 'interactive' | 'ready' | 'failed'>('checking');
   const [attempt, setAttempt] = useState(0);
   callback.current = onToken;
 
@@ -56,9 +59,11 @@ export function Turnstile({ onToken }: { onToken: (token: string | null) => void
         widgetId = turnstile.render(ref.current, {
           sitekey: TURNSTILE_SITE_KEY,
           appearance: 'interaction-only',
-          size: 'compact',
+          size: 'flexible',
           theme: getTheme(),
           callback: (token: string) => update(token),
+          'before-interactive-callback': () => !cancelled && setStatus('interactive'),
+          'after-interactive-callback': () => !cancelled && setStatus((s) => (s === 'interactive' ? 'checking' : s)),
           'expired-callback': () => update(null),
           'error-callback': () => update(null, true),
         });
@@ -73,7 +78,7 @@ export function Turnstile({ onToken }: { onToken: (token: string | null) => void
   return (
     <div className="turnstile">
       <div ref={ref} className="turnstile-widget" />
-      {status !== 'ready' && (
+      {(status === 'checking' || status === 'failed') && (
         <span className="verification-status" role="status">
           {status === 'checking' ? 'Checking that you’re human…' : 'The verification check couldn’t load.'}
         </span>

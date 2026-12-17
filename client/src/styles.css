@@ -195,10 +195,9 @@ input:disabled { background: var(--disabled); }
 .permission-note { color: var(--muted); font-size: .82rem; margin-top: .8rem; }
 .start-button { min-height: 56px; padding-inline: 1.1rem; width: min(100%, 19rem); justify-content: flex-start; }
 .start-arrow { margin-inline-start: auto; }
-.turnstile { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.turnstile { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
 .turnstile:not(:empty) { margin-bottom: .65rem; }
-.turnstile-widget { display: flex; max-width: 100%; }
-.turnstile-widget:empty { display: none; }
+.turnstile-widget { display: flex; width: min(100%, 19rem); }.turnstile-widget:empty { display: none; }
 .turnstile:has(> :only-child:empty) { margin-bottom: 0; }
 .verification-status { color: var(--muted); font-size: .82rem; }
 .turnstile button { font-size: .82rem; }
@@ -471,7 +470,7 @@ input:disabled { background: var(--disabled); }
   .hero h1 { font-size: clamp(2.65rem, 10.6vw, 4.2rem); }
   .hero .pitch { margin-block: .85rem 1.05rem; }
   .start-form { max-width: none; }
-  .start-button { width: 100%; }
+  .start-button, .turnstile-widget { width: 100%; }
   .footer-inner { flex-wrap: wrap; gap: .1rem 1.4rem; padding-block: .5rem; }
   .controls { padding: .35rem; gap: .3rem; }
   .controls button { padding-inline: .47rem; gap: .26rem; font-size: .81rem; }
