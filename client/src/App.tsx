@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { MAX_MESSAGE_LENGTH, REPORT_REASONS } from '../../shared/protocol.ts';
-import type { ReportReason } from '../../shared/protocol.ts';
 import { Admin } from './Admin.tsx';
 import { CONTACT_EMAIL } from './config.ts';
 import { ageConfirmed, confirmAge } from './identity.ts';
 import { Rules, Terms } from './pages.tsx';
+import { REASON_LABELS } from './reasons.ts';
 import { GistSession } from './session.ts';
 import type { BanInfo, ChatLine, SessionState } from './session.ts';
+import { Icon, Shell } from './Shell.tsx';
 import { Turnstile } from './Turnstile.tsx';
 import { useHashRoute } from './useHashRoute.ts';
 
@@ -16,65 +17,86 @@ const session = new GistSession();
 export function App() {
   const route = useHashRoute();
   const state = useSyncExternalStore(session.subscribe, session.getState);
+  const screen = route === '/terms' || route === '/rules' || route === '/admin'
+    ? route
+    : state.status === 'idle' ? 'landing' : state.status === 'banned' ? 'banned' : 'chat';
+  const lastScreen = useRef(screen);
 
-  if (route === '/terms') return <Terms />;
-  if (route === '/rules') return <Rules />;
-  if (route === '/admin') return <Admin />;
-  if (state.status === 'banned' && state.ban) return <Banned ban={state.ban} />;
-  return state.status === 'idle' ? <Landing notice={state.notice} /> : <Chat state={state} />;
+  useEffect(() => {
+    if (screen === lastScreen.current) return;
+    lastScreen.current = screen;
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [screen]);
+
+  return (
+    <Shell route={route} room={screen === 'chat'}>
+      {screen === '/terms' && <Terms />}
+      {screen === '/rules' && <Rules />}
+      {screen === '/admin' && <Admin />}
+      {screen === 'banned' && state.ban && <Banned ban={state.ban} />}
+      {screen === 'landing' && <Landing notice={state.notice} />}
+      {screen === 'chat' && <Chat state={state} />}
+    </Shell>
+  );
 }
 
 function Landing({ notice }: { notice: string | null }) {
   const [confirmed] = useState(ageConfirmed);
   const [agreed, setAgreed] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const ready = token !== null && (confirmed || agreed);
-
-  const start = () => {
-    if (!token) return;
+  const start = (event: FormEvent) => {
+    event.preventDefault();
+    if (token === null || !(confirmed || agreed)) return;
     if (!confirmed) confirmAge();
-    session.start(token);
+    void session.start(token);
   };
 
   return (
-    <main className="landing">
-      <h1>Gist</h1>
-      <p className="pitch">Talk to a random stranger. One tap to meet someone new.</p>
-      <ul className="rules">
-        <li>Adults 18+ only</li>
-        <li>No nudity, harassment, spam or recording others</li>
-        <li>Press Report if someone breaks the rules</li>
-      </ul>
-
-      {notice && <p className="notice">{notice}</p>}
-
-      {!confirmed && (
-        <label className="agree">
-          <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          <span>
-            I agree to the{' '}
-            <a href="#/terms" target="_blank" rel="noreferrer">
-              Terms
-            </a>{' '}
-            and{' '}
-            <a href="#/rules" target="_blank" rel="noreferrer">
-              Rules
-            </a>
-          </span>
-        </label>
-      )}
-
-      <Turnstile onToken={setToken} />
-
-      <button className="primary" onClick={start} disabled={!ready}>
-        {token === null ? 'Checking you are human…' : confirmed ? 'Start' : 'I am 18 or older, Start'}
-      </button>
-
-      <footer className="links">
-        <a href="#/terms">Terms</a>
-        <a href="#/rules">Rules</a>
-        <a href={`mailto:${CONTACT_EMAIL}`}>Contact</a>
-      </footer>
+    <main id="main-content" className="landing wrap" tabIndex={-1}>
+      <div className="hero">
+        <div className="hero-copy" data-enter>
+          <h1>Random<br />video <span>chat.</span></h1>
+          <p className="pitch">Meet one stranger at a time. Use video or text, and choose Next whenever you’re ready to move on.</p>
+          <form className="start-form" onSubmit={start}>
+            {notice && <p className="notice" role="alert">{notice}</p>}
+            {!confirmed && (
+              <div className="consent">
+                <label className="agree">
+                  <input type="checkbox" checked={agreed} required aria-describedby="age-agreement"
+                    onChange={(event) => setAgreed(event.target.checked)} />
+                  <span>I’m 18 or older</span>
+                </label>{' '}
+                <span id="age-agreement">
+                  and agree to the <a href="#/terms" target="_blank" rel="noreferrer">Terms</a> and{' '}
+                  <a href="#/rules" target="_blank" rel="noreferrer">Rules</a>.
+                </span>
+              </div>
+            )}
+            <Turnstile onToken={setToken} />
+            <button className="primary start-button" type="submit" disabled={token === null}>
+              <Icon name="video" />
+              Start chatting
+              <span className="start-arrow"><Icon name="arrow" /></span>
+            </button>
+            <p className="permission-note">You can still use text if you decline camera or mic access.</p>
+          </form>
+        </div>
+        <aside className="preview" aria-label="Example video chat" data-enter>
+          <div className="preview-tiles" aria-hidden="true">
+            <span className="preview-label">Example call</span>
+            <div className="preview-tile preview-stranger"><span>Stranger</span></div>
+            <div className="preview-tile preview-you"><span>You</span></div>
+          </div>
+          <div className="preview-toolbar" aria-hidden="true">
+            <span><Icon name="chat" /> Messages</span>
+            <span><Icon name="arrow" /> Next</span>
+          </div>
+        </aside>
+      </div>
+      <p className="entry-safety">
+        <Icon name="shield" /> Gist is for adults 18+. <a href="#/rules">Community rules</a>
+      </p>
     </main>
   );
 }
@@ -85,151 +107,268 @@ function Banned({ ban }: { ban: BanInfo }) {
   else if (ban.until) length = `until ${new Date(ban.until).toLocaleString()}`;
 
   return (
-    <main className="landing">
+    <main id="main-content" className="wrap status-page" tabIndex={-1}>
+      <span className="guide-icon"><Icon name="shield" /></span>
       <h1>You have been banned</h1>
       <p className="pitch">You cannot use Gist {length}.</p>
-      <p>
-        If you think this is a mistake, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
-      </p>
-      <p className="links">
-        <a href="#/rules">Read the rules</a>
-      </p>
+      <p>If you think this is a mistake, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
+      <a className="button" href="#/rules">Read the rules <Icon name="arrow" /></a>
     </main>
   );
 }
+
+const roomStatus = {
+  idle: 'Ready',
+  starting: 'Starting…',
+  waiting: 'Finding a match…',
+  chatting: 'Matched',
+  partner_left: 'Stranger left',
+  disconnected: 'Disconnected',
+  banned: 'Chat ended',
+};
 
 function Chat({ state }: { state: SessionState }) {
   const [reporting, setReporting] = useState(false);
+  const [showMessages, setShowMessages] = useState(false);
+  const [readThrough, setReadThrough] = useState(0);
+  const [fillVideo, setFillVideo] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const reportTrigger = useRef<HTMLButtonElement>(null);
+  const messagesTrigger = useRef<HTMLButtonElement>(null);
+  const messagesTitle = useRef<HTMLHeadingElement>(null);
   const inChat = state.status === 'chatting';
+  const textRoom = (inChat || state.status === 'partner_left' || state.status === 'disconnected') && state.peerTextOnly;
+  const messagesOpen = textRoom || showMessages;
+  const remoteStream = state.videoFailed ? null : state.remoteStream;
+  const newestLine = state.lines.at(-1)?.id;
+  const unread = messagesOpen ? 0 : state.lines.filter((line) => line.from === 'stranger' && line.id > readThrough).length;
 
-  const report = (reason: ReportReason) => {
-    setReporting(false);
-    session.report(reason);
+  useEffect(() => {
+    if (messagesOpen && newestLine !== undefined) setReadThrough(newestLine);
+  }, [messagesOpen, newestLine]);
+
+  useEffect(() => {
+    if (!inChat) setReporting(false);
+  }, [inChat]);
+
+  useEffect(() => {
+    if (reporting && inChat) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [reporting, inChat]);
+
+  const next = () => {
+    if (state.status === 'disconnected') {
+      session.stop();
+    } else {
+      setShowMessages(false);
+      session.next();
+    }
+  };
+
+  const toggleMessages = () => {
+    if (messagesOpen) {
+      setShowMessages(false);
+      messagesTrigger.current?.focus();
+    } else {
+      setShowMessages(true);
+      requestAnimationFrame(() => messagesTitle.current?.focus({ preventScroll: true }));
+    }
   };
 
   return (
-    <main className="chat">
-      <section className="videos">
-        <VideoTile stream={state.remoteStream} label={remoteLabel(state)} />
-        <VideoTile stream={state.localStream} label={state.textOnly ? 'No camera' : 'You'} muted mirrored />
-      </section>
-
-      <section className="side">
-        <ChatLog lines={state.lines} />
-        <MessageBox disabled={!inChat} />
-        <div className="controls">
-          {state.status === 'disconnected' ? (
-            <button className="primary" onClick={() => session.stop()}>
-              Back to start
-            </button>
-          ) : (
-            <button className="primary" onClick={() => session.next()} disabled={state.status === 'starting'}>
-              Next
-            </button>
-          )}
-          <button onClick={() => session.stop()}>Stop</button>
-          <button className="danger" onClick={() => setReporting((r) => !r)} disabled={!inChat}>
-            Report
-          </button>
-        </div>
-        {reporting && inChat && (
-          <div className="report-menu" role="menu">
-            <span>Why are you reporting?</span>
-            {REPORT_REASONS.map((reason) => (
-              <button key={reason} onClick={() => report(reason)}>
-                {reason}
+    <main id="main-content" className="chat room-wrap" tabIndex={-1}>
+      <h1 className="visually-hidden">Chat room</h1>
+      <div className="room-grid" data-messages={messagesOpen} data-text-room={textRoom}>
+        <section className="video-stage" aria-label="Video and session controls">
+          <div className="videos" data-fill={fillVideo}>
+            <VideoTile stream={remoteStream} detail={remoteDetail(state)}
+              status={state.status} textRoom={textRoom} videoFailed={state.videoFailed} />
+            {state.localStream && <VideoTile stream={state.localStream} local />}
+            {state.notice && <p className="room-notice" role="alert">{state.notice}</p>}
+            {remoteStream && (
+              <button className="icon-button video-fit" type="button" aria-label="Fill video frame"
+                title={fillVideo ? 'Fit video to frame' : 'Fill video frame'} aria-pressed={fillVideo}
+                onClick={() => setFillVideo((fill) => !fill)}>
+                <Icon name={fillVideo ? 'fit' : 'expand'} />
               </button>
-            ))}
+            )}
           </div>
-        )}
-      </section>
+          <div className="controls">
+            <button className="primary next-button" onClick={next}
+              disabled={state.status === 'starting' || (state.status === 'waiting' && !state.notice)}>
+              <Icon name="arrow" /> {state.status === 'disconnected' ? 'Restart' : 'Next'}
+            </button>
+            {!textRoom && (
+              <button className="messages-trigger" ref={messagesTrigger} aria-controls="room-messages"
+                aria-expanded={messagesOpen} onClick={toggleMessages}>
+                <Icon name="chat" /> Messages
+                {unread > 0 && <span className="unread-count">
+                  <span className="visually-hidden">Unread messages: </span>{unread > 99 ? '99+' : unread}
+                </span>}
+              </button>
+            )}
+            <span className="visually-hidden" role="status">
+              {unread > 0 ? `${unread} unread ${unread === 1 ? 'message' : 'messages'}` : ''}
+            </span>
+            <button className="report-trigger" ref={reportTrigger} onClick={() => setReporting(true)}
+              disabled={!inChat} aria-haspopup="dialog"><Icon name="flag" /> Report</button>
+            {state.status !== 'disconnected' && (
+              <button className="leave-button" onClick={() => session.stop()}><Icon name="stop" /> Leave</button>
+            )}
+          </div>
+        </section>
+        <section className="side" id="room-messages" aria-labelledby="chat-title" hidden={!messagesOpen}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !textRoom) {
+              event.preventDefault();
+              toggleMessages();
+            }
+          }}>
+          <header className="side-header">
+            <h2 id="chat-title" ref={messagesTitle} tabIndex={-1}>Messages</h2>
+            {!textRoom && (
+              <button className="icon-button" aria-label="Close messages" onClick={toggleMessages}>
+                <Icon name="close" />
+              </button>
+            )}
+          </header>
+          <ChatLog key={`log-${state.matchNumber}`} lines={state.lines} visible={messagesOpen} inChat={inChat} />
+          <MessageBox key={`draft-${state.matchNumber}`} disabled={!inChat} />
+        </section>
+      </div>
+      <dialog className="report-dialog" ref={dialog} aria-labelledby="report-title" onClose={() => {
+        setReporting(false);
+        if (inChat) reportTrigger.current?.focus();
+      }}>
+        <div className="report-heading">
+          <h2 id="report-title">Report this chat</h2>
+          <button className="icon-button" onClick={() => setReporting(false)} aria-label="Close report"><Icon name="close" /></button>
+        </div>
+        <p>Choose a reason to send a report and end the current chat.</p>
+        <div className="report-reasons">
+          {REPORT_REASONS.map((reason) => (
+            <button key={reason} onClick={() => {
+              setReporting(false);
+              session.report(reason);
+            }}>
+              {REASON_LABELS[reason]} <Icon name="arrow" />
+            </button>
+          ))}
+        </div>
+      </dialog>
     </main>
   );
 }
 
-function remoteLabel(state: SessionState): string {
+function remoteDetail(state: SessionState): string | undefined {
   switch (state.status) {
     case 'starting':
-      return 'Starting…';
-    case 'waiting':
-      return 'Looking for someone…';
-    case 'partner_left':
-      return 'Stranger has left. Press Next.';
-    case 'disconnected':
-      return 'Disconnected';
+      return state.localStream || state.textOnly
+        ? 'Connecting you to the chat…'
+        : 'Check for a camera and microphone prompt from your browser.';
+    case 'waiting': return state.localStream ? 'Your camera preview is visible only to you while we look.' : 'You can use messages when you’re matched.';
+    case 'partner_left': return 'Choose Next to meet someone else.';
+    case 'disconnected': return 'Restart to connect again.';
     case 'chatting':
-      if (state.peerTextOnly) return 'Stranger (no camera)';
-      return state.remoteStream ? 'Stranger' : 'Connecting video…';
-    default:
-      return '';
+      if (state.videoFailed) return 'You can still send messages or choose Next.';
+      if (state.peerTextOnly) return 'The stranger’s camera is off.';
+      return 'Video is connecting. You can send a message while you wait.';
+    default: return undefined;
   }
 }
 
-function VideoTile({
-  stream,
-  label,
-  muted = false,
-  mirrored = false,
-}: {
+function VideoTile({ stream, status, detail, local = false, textRoom = false, videoFailed = false }: {
   stream: MediaStream | null;
-  label: string;
-  muted?: boolean;
-  mirrored?: boolean;
+  status?: SessionState['status'];
+  detail?: string;
+  local?: boolean;
+  textRoom?: boolean;
+  videoFailed?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const [playBlocked, setPlayBlocked] = useState(false);
   useEffect(() => {
-    if (ref.current) ref.current.srcObject = stream;
-  }, [stream]);
+    const video = ref.current;
+    if (!video) return;
+    let current = true;
+    video.srcObject = stream;
+    setPlayBlocked(false);
+    if (stream && !local) {
+      void video.play().catch((error: unknown) => {
+        if (current && error instanceof DOMException && error.name === 'NotAllowedError') setPlayBlocked(true);
+      });
+    }
+    return () => { current = false; };
+  }, [stream, local]);
+
+  let heading = status ? roomStatus[status] : '';
+  if (stream) heading = 'Stranger';
+  else if (videoFailed) heading = 'Video connection failed';
+  else if (textRoom && status === 'chatting') heading = 'Text chat';
 
   return (
-    <div className="tile">
-      <video ref={ref} autoPlay playsInline muted={muted} className={mirrored ? 'mirrored' : ''} hidden={!stream} />
-      <span className="label">{label}</span>
+    <div className={local ? 'tile local-tile' : 'tile remote-tile'}>
+      <video ref={ref} autoPlay playsInline muted={local} hidden={!stream}
+        onPlaying={() => setPlayBlocked(false)} />
+      {stream && playBlocked && (
+        <button className="primary video-play" onClick={() => {
+          void ref.current?.play().catch(() => {});
+        }}><Icon name="video" /> Play video</button>
+      )}
+      {!local && status && (
+        <div className={stream ? 'video-label' : 'video-placeholder'} role="status">
+          <strong>{heading}</strong>
+          {!stream && detail && <p>{detail}</p>}
+        </div>
+      )}
+      {local && <span className="video-label">You</span>}
     </div>
   );
 }
 
-function ChatLog({ lines }: { lines: ChatLine[] }) {
-  const end = useRef<HTMLDivElement>(null);
+function ChatLog({ lines, visible, inChat }: { lines: ChatLine[]; visible: boolean; inChat: boolean }) {
+  const log = useRef<HTMLDivElement>(null);
+  const nearEnd = useRef(true);
+
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [lines]);
+    if (lines.length === 0) nearEnd.current = true;
+    if (visible && log.current && nearEnd.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [lines, visible]);
 
   return (
-    <div className="log" aria-live="polite">
+    <div className="log" ref={log} role="log" aria-label="Chat messages" tabIndex={0}
+      onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        nearEnd.current = scrollHeight - scrollTop - clientHeight < 40;
+      }}>
+      {lines.length === 0 && <p className="empty-chat">
+        {inChat ? 'Say hi to start the conversation.' : 'You can send messages once you’re matched.'}
+      </p>}
       {lines.map((line) => (
         <p key={line.id} className={`line ${line.from}`}>
-          {line.from === 'me' && <strong>You: </strong>}
-          {line.from === 'stranger' && <strong>Stranger: </strong>}
+          {line.from !== 'system' && <strong>{line.from === 'me' ? 'You' : 'Stranger'}</strong>}
           {line.text}
         </p>
       ))}
-      <div ref={end} />
     </div>
   );
 }
 
 function MessageBox({ disabled }: { disabled: boolean }) {
   const [text, setText] = useState('');
-
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (disabled || !text.trim()) return;
     session.sendText(text);
     setText('');
   };
 
   return (
     <form className="message-box" onSubmit={submit}>
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        maxLength={MAX_MESSAGE_LENGTH}
-        placeholder={disabled ? 'Waiting for a stranger…' : 'Type a message'}
-        disabled={disabled}
-        aria-label="Message"
-      />
-      <button type="submit" disabled={disabled || !text.trim()}>
-        Send
+      <input value={text} onChange={(event) => setText(event.target.value)}
+        maxLength={MAX_MESSAGE_LENGTH} placeholder="Type a message…" disabled={disabled} aria-label="Message" />
+      <button className="primary icon-button" type="submit" disabled={disabled || !text.trim()} aria-label="Send message">
+        <Icon name="send" />
       </button>
     </form>
   );

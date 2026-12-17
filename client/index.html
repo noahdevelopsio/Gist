@@ -3,7 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gist</title>
+    <meta name="description" content="Gist connects adults for random one-on-one video and text chats." />
+    <meta name="theme-color" content="#faf7f0" />
+    <meta property="og:site_name" content="Gist" />
+    <meta property="og:title" content="Gist — Random video and text chat" />
+    <meta property="og:description" content="Meet a random stranger in a one-on-one video or text chat for adults." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/gist.svg" type="image/svg+xml" />
+    <link rel="preload" href="/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin />
+    <title>Gist — Random video and text chat</title>
+    <script>
+      // Set the theme before the first paint so the page never flashes the wrong colours.
+      try {
+        var theme = localStorage.getItem('gist.theme');
+        if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

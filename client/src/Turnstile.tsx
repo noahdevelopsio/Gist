@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TURNSTILE_SITE_KEY } from './config.ts';
+import { getTheme } from './theme.ts';
 
 interface TurnstileApi {
   render(el: HTMLElement, options: Record<string, unknown>): string;
@@ -16,15 +17,18 @@ const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render
 let scriptPromise: Promise<TurnstileApi> | null = null;
 
 function loadTurnstile(): Promise<TurnstileApi> {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
   scriptPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = SCRIPT_URL;
     script.async = true;
-    script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('Turnstile missing')));
-    script.onerror = () => {
+    const fail = () => {
       scriptPromise = null;
+      script.remove();
       reject(new Error('Could not load the bot check.'));
     };
+    script.onload = () => (window.turnstile ? resolve(window.turnstile) : fail());
+    script.onerror = fail;
     document.head.appendChild(script);
   });
   return scriptPromise;
@@ -34,28 +38,52 @@ function loadTurnstile(): Promise<TurnstileApi> {
 export function Turnstile({ onToken }: { onToken: (token: string | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const callback = useRef(onToken);
+  const [status, setStatus] = useState<'checking' | 'ready' | 'failed'>('checking');
+  const [attempt, setAttempt] = useState(0);
   callback.current = onToken;
 
   useEffect(() => {
     let widgetId: string | null = null;
     let cancelled = false;
+    const update = (token: string | null, failed = false) => {
+      if (cancelled) return;
+      callback.current(token);
+      setStatus(token ? 'ready' : failed ? 'failed' : 'checking');
+    };
     loadTurnstile()
       .then((turnstile) => {
         if (cancelled || !ref.current) return;
         widgetId = turnstile.render(ref.current, {
           sitekey: TURNSTILE_SITE_KEY,
           appearance: 'interaction-only',
-          callback: (token: string) => callback.current(token),
-          'expired-callback': () => callback.current(null),
-          'error-callback': () => callback.current(null),
+          size: 'compact',
+          theme: getTheme(),
+          callback: (token: string) => update(token),
+          'expired-callback': () => update(null),
+          'error-callback': () => update(null, true),
         });
       })
-      .catch(() => callback.current(null));
+      .catch(() => update(null, true));
     return () => {
       cancelled = true;
       if (widgetId) window.turnstile?.remove(widgetId);
     };
-  }, []);
+  }, [attempt]);
 
-  return <div ref={ref} className="turnstile" />;
+  return (
+    <div className="turnstile">
+      <div ref={ref} className="turnstile-widget" />
+      {status !== 'ready' && (
+        <span className="verification-status" role="status">
+          {status === 'checking' ? 'Checking that you’re human…' : 'The verification check couldn’t load.'}
+        </span>
+      )}
+      {status === 'failed' && (
+        <button type="button" onClick={() => {
+          setStatus('checking');
+          setAttempt((current) => current + 1);
+        }}>Try again</button>
+      )}
+    </div>
+  );
 }

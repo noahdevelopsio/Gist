@@ -20,22 +20,26 @@ export interface ChatLine {
 
 export interface SessionState {
   status: Status;
+  matchNumber: number;
   lines: ChatLine[];
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   textOnly: boolean;
   peerTextOnly: boolean;
+  videoFailed: boolean;
   ban: BanInfo | null;
   notice: string | null;
 }
 
 const initialState: SessionState = {
   status: 'idle',
+  matchNumber: 0,
   lines: [],
   localStream: null,
   remoteStream: null,
   textOnly: false,
   peerTextOnly: false,
+  videoFailed: false,
   ban: null,
   notice: null,
 };
@@ -52,6 +56,7 @@ export class GistSession {
   private iceServers: RTCIceServer[] = DEFAULT_ICE_SERVERS;
   private pendingCandidates: IceCandidate[] = [];
   private lineId = 0;
+  private pendingStart: AbortController | null = null;
   // Handle server messages in order so ICE never races ahead of its offer.
   private queue: Promise<void> = Promise.resolve();
 
@@ -77,6 +82,8 @@ export class GistSession {
 
   async start(turnstileToken: string): Promise<void> {
     if (this.state.status !== 'idle') return;
+    const start = new AbortController();
+    this.pendingStart = start;
     this.set({ ...initialState, status: 'starting' });
 
     let localStream: MediaStream | null = null;
@@ -86,8 +93,14 @@ export class GistSession {
         audio: true,
       });
     } catch {
-      this.addLine('system', 'Camera or microphone not available. You are in text-only mode.');
+      // Continue in text-only mode when the browser cannot provide media.
     }
+    if (start.signal.aborted) {
+      localStream?.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.pendingStart = null;
+    if (!localStream) this.addLine('system', 'Camera or microphone not available. You are in text-only mode.');
     this.set({ localStream, textOnly: localStream === null });
 
     const ws = new WebSocket(wsUrl());
@@ -108,13 +121,13 @@ export class GistSession {
 
   next(): void {
     this.closePeer();
-    this.set({ status: 'waiting', lines: [] });
+    this.set({ status: 'waiting', lines: [], notice: null });
     this.send({ type: 'next' });
   }
 
   report(reason: ReportReason): void {
     this.closePeer();
-    this.set({ status: 'waiting', lines: [] });
+    this.set({ status: 'waiting', lines: [], notice: null });
     this.send({ type: 'report', reason });
   }
 
@@ -125,6 +138,8 @@ export class GistSession {
   }
 
   private release(): void {
+    this.pendingStart?.abort();
+    this.pendingStart = null;
     this.closePeer();
     const ws = this.ws;
     this.ws = null;
@@ -135,6 +150,7 @@ export class GistSession {
   sendText(text: string): void {
     const trimmed = text.trim();
     if (!trimmed || this.state.status !== 'chatting') return;
+    if (this.state.notice) this.set({ notice: null });
     this.send({ type: 'message', text: trimmed });
     this.addLine('me', trimmed);
   }
@@ -149,9 +165,13 @@ export class GistSession {
         break;
       case 'matched':
         this.closePeer();
-        this.set({ status: 'chatting', peerTextOnly: msg.peerTextOnly, lines: [] });
-        this.addLine('system', "You're now chatting with a stranger. Say hi!");
-        if (msg.peerTextOnly) this.addLine('system', 'The stranger has no camera: text only.');
+        this.set({
+          status: 'chatting',
+          matchNumber: this.state.matchNumber + 1,
+          peerTextOnly: msg.peerTextOnly,
+          lines: [],
+          notice: null,
+        });
         await this.createPeer(msg.initiator);
         break;
       case 'offer': {
@@ -188,7 +208,7 @@ export class GistSession {
         break;
       case 'error':
         if (msg.code === 'verification_failed') this.stop(msg.message);
-        else this.addLine('system', msg.message);
+        else this.set({ notice: msg.message });
         break;
     }
   }
@@ -218,7 +238,7 @@ export class GistSession {
     };
     pc.onconnectionstatechange = () => {
       if (this.pc === pc && pc.connectionState === 'failed') {
-        this.addLine('system', 'Video connection failed. You can still text, or press Next.');
+        this.set({ videoFailed: true });
       }
     };
 
@@ -244,6 +264,6 @@ export class GistSession {
       this.pc.close();
       this.pc = null;
     }
-    if (this.state.remoteStream) this.set({ remoteStream: null });
+    if (this.state.remoteStream || this.state.videoFailed) this.set({ remoteStream: null, videoFailed: false });
   }
 }

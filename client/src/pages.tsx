@@ -1,16 +1,17 @@
 import type { ReactNode } from 'react';
 import { CONTACT_EMAIL } from './config.ts';
+import { Icon } from './Shell.tsx';
 
 // TODO: have a lawyer review this text before public launch.
 
 function Page({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="page">
-      <a href="#/" className="back">
-        ← Back to Gist
-      </a>
-      <h1>{title}</h1>
-      {children}
+    <main id="main-content" className="page document wrap" tabIndex={-1}>
+      <header>
+        <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
+        <h1>{title}</h1>
+      </header>
+      <div className="document-body">{children}</div>
       <p className="contact">
         Questions, appeals or takedown requests: <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
       </p>
@@ -25,7 +26,7 @@ export function Rules() {
       <ol>
         <li>
           <strong>Adults only.</strong> You must be 18 or older. If you meet someone who seems younger, end the chat
-          and report them as "minor".
+          and report them as "Looks under 18".
         </li>
         <li>
           <strong>No nudity or sexual content.</strong> Keep your clothes on and your camera pointed at your face.

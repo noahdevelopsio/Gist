@@ -50,6 +50,7 @@ Client (build-time, `client/.env` or Pages environment variables):
 | `VITE_SERVER_URL` | Same origin as the page (development) |
 | `VITE_TURNSTILE_SITE_KEY` | Cloudflare's always-pass test key |
 | `VITE_CONTACT_EMAIL` | A placeholder: set the real appeals address before launch |
+| `VITE_SITE_URL` | Unset: no link-preview image. Set to the site's address, e.g. `https://gisty.pages.dev` |
 
 ## Safety rules
 
