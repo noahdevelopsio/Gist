@@ -69,6 +69,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'next':
     case 'stop':
       return { type: data.type };
+    case 'reconnect': {
+      const { offerId, accept } = data;
+      return typeof offerId === 'number' && Number.isSafeInteger(offerId) && offerId > 0 && typeof accept === 'boolean'
+        ? { type: 'reconnect', offerId, accept }
+        : null;
+    }
     case 'report':
       return REPORT_REASONS.includes(data.reason as ReportReason)
         ? { type: 'report', reason: data.reason as ReportReason }

@@ -27,6 +27,7 @@ export interface SessionState {
   textOnly: boolean;
   peerTextOnly: boolean;
   videoFailed: boolean;
+  reconnectOffer: Extract<ServerMessage, { type: 'reconnect_offer' }>['offer'];
   ban: BanInfo | null;
   notice: string | null;
 }
@@ -40,6 +41,7 @@ const initialState: SessionState = {
   textOnly: false,
   peerTextOnly: false,
   videoFailed: false,
+  reconnectOffer: null,
   ban: null,
   notice: null,
 };
@@ -122,15 +124,21 @@ export class GistSession {
       if (this.ws !== ws) return;
       this.closePeer();
       this.state.localStream?.getTracks().forEach((t) => t.stop());
-      this.set({ status: 'disconnected', localStream: null });
+      this.set({ status: 'disconnected', localStream: null, reconnectOffer: null });
       this.addLine('system', 'Lost connection to the server.');
     };
   }
 
   next(): void {
     this.closePeer();
-    this.set({ status: 'waiting', lines: [], notice: null });
+    this.set({ status: 'waiting', lines: [], notice: null, reconnectOffer: null });
     this.send({ type: 'next' });
+  }
+
+  respondToReconnect(accept: boolean): void {
+    const offer = this.state.reconnectOffer;
+    if (!offer || this.state.status !== 'waiting') return;
+    this.send({ type: 'reconnect', offerId: offer.id, accept });
   }
 
   report(reason: ReportReason): void {
@@ -172,12 +180,16 @@ export class GistSession {
         savePass(msg.pass, msg.expiresAt);
         break;
       case 'waiting':
-        this.set({ status: 'waiting' });
+        this.set({ status: 'waiting', reconnectOffer: null });
+        break;
+      case 'reconnect_offer':
+        if (this.state.status === 'waiting') this.set({ reconnectOffer: msg.offer });
         break;
       case 'matched':
         this.closePeer();
         this.set({
           status: 'chatting',
+          reconnectOffer: null,
           matchNumber: this.state.matchNumber + 1,
           peerTextOnly: msg.peerTextOnly,
           lines: [],

@@ -142,6 +142,65 @@ test('leave removes a waiting peer from the queue', () => {
   assert.equal(a.inQueue, false);
 });
 
+test('choosing Keep looking cancels the offer and prevents an automatic rematch while both remain queued', () => {
+  let now = 0;
+  const mm = new Matchmaker({ now: () => now, cooldownMs: 1000 });
+  const [a, b, c] = ['a', 'b', 'c'].map(makePeer);
+  mm.join(a);
+  mm.join(b);
+  mm.next(a);
+  mm.next(b);
+  const message = a.inbox.at(-1);
+  assert.ok(message?.type === 'reconnect_offer' && message.offer);
+  const id = message.offer.id;
+  mm.respondToReconnect(a, id, true);
+  mm.respondToReconnect(b, id, false);
+  assert.deepEqual(a.inbox.at(-1), { type: 'reconnect_offer', offer: null });
+  assert.deepEqual(b.inbox.at(-1), { type: 'reconnect_offer', offer: null });
+
+  now = 1000;
+  mm.sweep();
+  assert.equal(mm.queueLength, 2);
+  mm.join(c);
+  assert.equal(c.partner, a);
+});
+
+test('a new match or a departed peer invalidates an outstanding reconnect offer', () => {
+  const mm = new Matchmaker();
+  const [a, b, c] = ['a', 'b', 'c'].map(makePeer);
+  mm.join(a);
+  mm.join(b);
+  mm.next(a);
+  mm.next(b);
+  const message = a.inbox.at(-1);
+  assert.ok(message?.type === 'reconnect_offer' && message.offer);
+  mm.respondToReconnect(a, message.offer.id, true);
+  mm.leave(b);
+  assert.deepEqual(a.inbox.at(-1), { type: 'reconnect_offer', offer: null });
+  mm.join(b);
+  const replacement = a.inbox.at(-1);
+  assert.ok(replacement?.type === 'reconnect_offer' && replacement.offer);
+  assert.notEqual(replacement.offer.id, message.offer.id);
+  mm.respondToReconnect(b, message.offer.id, true);
+  assert.equal(b.partner, null);
+  mm.join(c);
+  assert.equal(c.partner, a);
+  assert.deepEqual(b.inbox.at(-1), { type: 'reconnect_offer', offer: null });
+});
+
+test('a pair kept apart after a report receives no reconnect offer', () => {
+  const mm = new Matchmaker();
+  const a = makePeer('a');
+  const b = makePeer('b');
+  mm.join(a);
+  mm.join(b);
+  mm.keepApart(a, b, 24 * 60 * 60 * 1000);
+  mm.next(a);
+  mm.join(b);
+  assert.deepEqual(a.inbox.at(-1), { type: 'waiting' });
+  assert.deepEqual(b.inbox.at(-1), { type: 'waiting' });
+});
+
 test('joining twice does not queue a peer twice', () => {
   const mm = new Matchmaker();
   const a = makePeer('a');

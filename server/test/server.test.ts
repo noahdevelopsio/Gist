@@ -146,6 +146,38 @@ test('two clients match, signal, chat, and handle next', () =>
     assert.equal(server.matchmaker.queueLength, 1);
   }));
 
+test('previous partners can reconnect after one returns, once both consent', { timeout: 5000 }, () =>
+  withServer(async ({ server, connect }) => {
+    const [a, b] = await pair(connect);
+    a.send({ type: 'next' });
+    assert.equal((await a.next()).type, 'waiting');
+    assert.equal((await b.next()).type, 'partner_left');
+    a.ws.close();
+    await a.closed;
+    // The browser can see its close event before the server removes it from the queue.
+    for (let attempt = 0; attempt < 50 && server.matchmaker.queueLength > 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(server.matchmaker.queueLength, 0);
+
+    b.send({ type: 'next' });
+    assert.equal((await b.next()).type, 'waiting');
+    const back = await connect(a.deviceId);
+    back.join();
+    assert.equal((await back.next()).type, 'waiting');
+    const offer = await back.next();
+    assert.ok(offer.type === 'reconnect_offer' && offer.offer);
+    assert.deepEqual(await b.next(), offer);
+
+    back.send({ type: 'reconnect', offerId: offer.offer.id, accept: true });
+    assert.deepEqual(await back.next(), { type: 'reconnect_offer', offer: { id: offer.offer.id, accepted: true } });
+    assert.equal(server.matchmaker.queueLength, 2);
+    b.send({ type: 'reconnect', offerId: offer.offer.id, accept: true });
+    assert.equal((await b.next()).type, 'matched');
+    assert.equal((await back.next()).type, 'matched');
+    assert.equal(server.matchmaker.queueLength, 0);
+  }));
+
 test('joining needs a valid bot-check token', () =>
   withServer(async ({ connect }) => {
     const a = await connect();

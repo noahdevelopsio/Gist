@@ -24,6 +24,12 @@ export interface Peer {
   send(msg: ServerMessage): void;
 }
 
+interface ReconnectOffer {
+  id: number;
+  peers: [Peer, Peer];
+  accepted: Set<Peer>;
+}
+
 function pairKey(a: Peer, b: Peer): string {
   return a.deviceId < b.deviceId ? `${a.deviceId}|${b.deviceId}` : `${b.deviceId}|${a.deviceId}`;
 }
@@ -37,8 +43,10 @@ export function recordLine(chat: Chat, line: ChatLine): void {
 // apart for a cooldown after their chat ends (longer after a report).
 export class Matchmaker {
   private queue: Peer[] = [];
-  /** Pair key -> time until which the two may not be matched again. */
-  private apartUntil = new Map<string, number>();
+  private separation = new Map<string, { until: number; allowReconnect: boolean }>();
+  private reconnectOffer: ReconnectOffer | null = null;
+  private nextOfferId = 0;
+  private declinedReconnects = new Map<Peer, Set<Peer>>();
   private now: () => number;
   private cooldownMs: number;
   private onPair: () => void;
@@ -64,12 +72,14 @@ export class Matchmaker {
       this.queue.push(peer);
       peer.inQueue = true;
       peer.send({ type: 'waiting' });
+      this.refreshReconnectOffer();
       return;
     }
 
     const [other] = this.queue.splice(index, 1);
     other.inQueue = false;
     this.pair(other, peer);
+    this.refreshReconnectOffer();
   }
 
   next(peer: Peer): void {
@@ -82,13 +92,48 @@ export class Matchmaker {
     if (peer.inQueue) {
       this.queue = this.queue.filter((p) => p !== peer);
       peer.inQueue = false;
+      this.clearDeclines(peer);
+      this.refreshReconnectOffer();
     }
   }
 
   /** Keeps two peers from being matched with each other for at least `ms`. */
   keepApart(a: Peer, b: Peer, ms: number): void {
+    this.separate(a, b, ms, false);
+    this.refreshReconnectOffer();
+  }
+
+  respondToReconnect(peer: Peer, offerId: number, accept: boolean): void {
+    const offer = this.reconnectOffer;
+    if (!offer || offer.id !== offerId || !offer.peers.includes(peer)) return;
+    const [first, second] = offer.peers;
+    if (!accept) {
+      const other = peer === first ? second : first;
+      const declined = this.declinedReconnects.get(peer) ?? new Set<Peer>();
+      declined.add(other);
+      this.declinedReconnects.set(peer, declined);
+      this.refreshReconnectOffer();
+      return;
+    }
+    if (offer.accepted.has(peer)) return;
+    offer.accepted.add(peer);
+    if (offer.accepted.size < 2) {
+      peer.send({ type: 'reconnect_offer', offer: { id: offerId, accepted: true } });
+      return;
+    }
+    this.queue = [];
+    first.inQueue = second.inQueue = false;
+    this.pair(first, second);
+    this.refreshReconnectOffer();
+  }
+
+  private separate(a: Peer, b: Peer, ms: number, allowReconnect: boolean): void {
     const key = pairKey(a, b);
-    this.apartUntil.set(key, Math.max(this.apartUntil.get(key) ?? 0, this.now() + ms));
+    const current = this.separation.get(key);
+    this.separation.set(key, {
+      until: Math.max(current?.until ?? 0, this.now() + ms),
+      allowReconnect: allowReconnect && (current?.allowReconnect !== false || current.until <= this.now()),
+    });
   }
 
   /**
@@ -108,6 +153,7 @@ export class Matchmaker {
       this.pair(first, second);
       i--;
     }
+    this.refreshReconnectOffer();
   }
 
   relay(peer: Peer, msg: ServerMessage): boolean {
@@ -117,6 +163,8 @@ export class Matchmaker {
   }
 
   private pair(first: Peer, second: Peer): void {
+    this.clearDeclines(first);
+    this.clearDeclines(second);
     first.partner = second;
     second.partner = first;
     first.chat = second.chat = { lines: [] };
@@ -131,18 +179,51 @@ export class Matchmaker {
     peer.partner = null;
     partner.partner = null;
     peer.chat = partner.chat = null;
-    this.keepApart(peer, partner, this.cooldownMs);
+    this.separate(peer, partner, this.cooldownMs, true);
     partner.send({ type: 'partner_left' });
   }
 
   private mayMeet(a: Peer, b: Peer): boolean {
-    return (this.apartUntil.get(pairKey(a, b)) ?? 0) <= this.now();
+    return !this.reconnectDeclined(a, b) && (this.separation.get(pairKey(a, b))?.until ?? 0) <= this.now();
+  }
+
+  private reconnectDeclined(a: Peer, b: Peer): boolean {
+    return this.declinedReconnects.get(a)?.has(b) === true || this.declinedReconnects.get(b)?.has(a) === true;
+  }
+
+  private clearDeclines(peer: Peer): void {
+    this.declinedReconnects.delete(peer);
+    for (const [other, declined] of this.declinedReconnects) {
+      declined.delete(peer);
+      if (declined.size === 0) this.declinedReconnects.delete(other);
+    }
+  }
+
+  private refreshReconnectOffer(): void {
+    const [first, second] = this.queue;
+    const separation = this.queue.length === 2 && first.deviceId !== second.deviceId
+      ? this.separation.get(pairKey(first, second))
+      : undefined;
+    const eligible = separation?.allowReconnect && separation.until > this.now() && !this.reconnectDeclined(first, second);
+    const current = this.reconnectOffer;
+    if (eligible && current?.peers[0] === first && current.peers[1] === second) return;
+    this.reconnectOffer = null;
+    if (current) {
+      for (const peer of current.peers) {
+        if (peer.inQueue) peer.send({ type: 'reconnect_offer', offer: null });
+      }
+    }
+    if (eligible) {
+      const id = ++this.nextOfferId;
+      this.reconnectOffer = { id, peers: [first, second], accepted: new Set() };
+      for (const peer of this.reconnectOffer.peers) peer.send({ type: 'reconnect_offer', offer: { id, accepted: false } });
+    }
   }
 
   private pruneApart(): void {
     const now = this.now();
-    for (const [key, until] of this.apartUntil) {
-      if (until <= now) this.apartUntil.delete(key);
+    for (const [key, separation] of this.separation) {
+      if (separation.until <= now) this.separation.delete(key);
     }
   }
 }

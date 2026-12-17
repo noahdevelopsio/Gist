@@ -197,7 +197,8 @@ function Chat({ state }: { state: SessionState }) {
         <section className="video-stage" aria-label="Video and session controls">
           <div className="videos" data-fill={fillVideo}>
             <VideoTile stream={remoteStream} detail={remoteDetail(state)}
-              status={state.status} textRoom={textRoom} videoFailed={state.videoFailed} />
+              status={state.status} textRoom={textRoom} videoFailed={state.videoFailed}
+              reconnectOffer={state.reconnectOffer} />
             {state.localStream && <VideoTile stream={state.localStream} local />}
             {state.notice && <p className="room-notice" role="alert">{state.notice}</p>}
             {remoteStream && (
@@ -292,13 +293,14 @@ function remoteDetail(state: SessionState): string | undefined {
   }
 }
 
-function VideoTile({ stream, status, detail, local = false, textRoom = false, videoFailed = false }: {
+function VideoTile({ stream, status, detail, local = false, textRoom = false, videoFailed = false, reconnectOffer }: {
   stream: MediaStream | null;
   status?: SessionState['status'];
   detail?: string;
   local?: boolean;
   textRoom?: boolean;
   videoFailed?: boolean;
+  reconnectOffer?: SessionState['reconnectOffer'];
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [playBlocked, setPlayBlocked] = useState(false);
@@ -320,6 +322,7 @@ function VideoTile({ stream, status, detail, local = false, textRoom = false, vi
   if (stream) heading = 'Stranger';
   else if (videoFailed) heading = 'Video connection failed';
   else if (textRoom && status === 'chatting') heading = 'Text chat';
+  else if (reconnectOffer) heading = 'No one new yet';
 
   return (
     <div className={local ? 'tile local-tile' : 'tile remote-tile'}>
@@ -331,9 +334,21 @@ function VideoTile({ stream, status, detail, local = false, textRoom = false, vi
         }}><Icon name="video" /> Play video</button>
       )}
       {!local && status && (
-        <div className={stream ? 'video-label' : 'video-placeholder'} role="status">
-          <strong>{heading}</strong>
-          {!stream && detail && <p>{detail}</p>}
+        <div className={stream ? 'video-label' : 'video-placeholder'}>
+          <div role="status">
+            <strong>{heading}</strong>
+            {reconnectOffer ? (
+              <p>{reconnectOffer.accepted ? 'Waiting for the other person to agree.' : 'Reconnect with someone you recently chatted with?'}</p>
+            ) : !stream && detail && <p>{detail}</p>}
+          </div>
+          {reconnectOffer && (
+            <div className="reconnect-actions">
+              <button className="primary" disabled={reconnectOffer.accepted} onClick={() => session.respondToReconnect(true)}>
+                Reconnect
+              </button>
+              <button onClick={() => session.respondToReconnect(false)}>Keep looking</button>
+            </div>
+          )}
         </div>
       )}
       {local && <span className="video-label">You</span>}

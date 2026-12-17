@@ -222,6 +222,9 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
       case 'next':
         matchmaker.next(client);
         return;
+      case 'reconnect':
+        matchmaker.respondToReconnect(client, msg.offerId, msg.accept);
+        return;
       case 'stop':
         matchmaker.leave(client);
         return;

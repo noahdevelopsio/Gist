@@ -34,6 +34,7 @@ export type ClientMessage =
   | { type: 'ice'; candidate: IceCandidate }
   | { type: 'message'; text: string }
   | { type: 'next' }
+  | { type: 'reconnect'; offerId: number; accept: boolean }
   | { type: 'stop' }
   | { type: 'report'; reason: ReportReason };
 
@@ -44,6 +45,7 @@ export type ServerMessage =
   | { type: 'ice_servers'; iceServers: IceServer[] }
   | { type: 'pass'; pass: string; expiresAt: number }
   | { type: 'waiting' }
+  | { type: 'reconnect_offer'; offer: { id: number; accepted: boolean } | null }
   | { type: 'matched'; initiator: boolean; peerTextOnly: boolean }
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }

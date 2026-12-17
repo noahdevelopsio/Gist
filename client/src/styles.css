@@ -306,6 +306,9 @@ input:disabled { background: var(--disabled); }
 .video-placeholder { max-width: 34ch; text-align: center; padding: .75rem; }
 .video-placeholder strong { font-family: var(--display); font-size: clamp(1.35rem, 3vw, 2.25rem); }
 .video-placeholder p { margin-top: .45rem; color: #e0dbcf; line-height: 1.45; font-size: .88rem; }
+.reconnect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .9rem; }
+.reconnect-actions button { font-size: .88rem; }
+.reconnect-actions button:focus-visible { outline-color: var(--video-ink); }
 .video-fit {
   position: absolute;
   inset: .65rem .65rem auto auto;
