@@ -78,6 +78,61 @@ test('pairs can match again after the cooldown', () => {
   assert.equal(a.partner, b);
 });
 
+test('the cooldown starts when the chat ends, not when it starts', () => {
+  let now = 0;
+  const mm = new Matchmaker({ now: () => now, cooldownMs: 1000 });
+  const a = makePeer('a');
+  const b = makePeer('b');
+  mm.join(a);
+  mm.join(b);
+
+  now = 5000; // a long chat
+  mm.next(a);
+  mm.join(b);
+  assert.equal(a.partner, null, 'skipped stranger does not come straight back');
+  assert.equal(mm.queueLength, 2);
+});
+
+test('two waiting peers who already met are paired once their cooldown ends', () => {
+  let now = 0;
+  const mm = new Matchmaker({ now: () => now, cooldownMs: 1000 });
+  const a = makePeer('a');
+  const b = makePeer('b');
+  mm.join(a);
+  mm.join(b);
+  mm.next(a);
+  mm.join(b);
+
+  mm.sweep();
+  assert.equal(a.partner, null, 'still in cooldown');
+  now = 1000;
+  mm.sweep();
+  assert.equal(a.partner, b);
+  assert.equal(mm.queueLength, 0);
+});
+
+test('sweep pairs the longest-waiting peers first and skips pairs kept apart', () => {
+  let now = 0;
+  const mm = new Matchmaker({ now: () => now, cooldownMs: 1000 });
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(makePeer);
+  mm.join(a);
+  mm.join(b);
+  mm.next(a); // a waits; a and b kept apart
+  mm.join(b);
+  mm.keepApart(a, b, 10_000);
+  mm.join(c); // c pairs with a straight away
+  assert.equal(c.partner, a);
+  mm.join(d); // d pairs with b
+  assert.equal(d.partner, b);
+
+  mm.next(a); // a and c apart now; a waits
+  mm.next(b); // b and d apart; b waits, a-b still kept apart
+  now = 2000;
+  mm.sweep();
+  assert.equal(a.partner, null, 'a and b are still kept apart after a report');
+  assert.equal(b.partner, null);
+});
+
 test('leave removes a waiting peer from the queue', () => {
   const mm = new Matchmaker();
   const a = makePeer('a');

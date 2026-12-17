@@ -33,10 +33,12 @@ export function recordLine(chat: Chat, line: ChatLine): void {
   if (chat.lines.length > TRANSCRIPT_LENGTH) chat.lines.shift();
 }
 
-// Pairs a joining peer with the longest-waiting peer it hasn't met within the cooldown.
+// Pairs a joining peer with the longest-waiting peer it may meet. Two peers are kept
+// apart for a cooldown after their chat ends (longer after a report).
 export class Matchmaker {
   private queue: Peer[] = [];
-  private recentPairs = new Map<string, number>();
+  /** Pair key -> time until which the two may not be matched again. */
+  private apartUntil = new Map<string, number>();
   private now: () => number;
   private cooldownMs: number;
 
@@ -53,10 +55,8 @@ export class Matchmaker {
     if (peer.partner) this.endChat(peer);
     if (peer.inQueue) return;
 
-    this.pruneRecent();
-    const index = this.queue.findIndex(
-      (other) => other !== peer && !this.recentPairs.has(pairKey(peer, other)),
-    );
+    this.pruneApart();
+    const index = this.queue.findIndex((other) => other !== peer && this.mayMeet(peer, other));
 
     if (index === -1) {
       this.queue.push(peer);
@@ -83,6 +83,31 @@ export class Matchmaker {
     }
   }
 
+  /** Keeps two peers from being matched with each other for at least `ms`. */
+  keepApart(a: Peer, b: Peer, ms: number): void {
+    const key = pairKey(a, b);
+    this.apartUntil.set(key, Math.max(this.apartUntil.get(key) ?? 0, this.now() + ms));
+  }
+
+  /**
+   * Pairs waiting peers whose separation has ended. Without this, two people who
+   * already met could both wait forever, since matching otherwise only runs on join.
+   */
+  sweep(): void {
+    this.pruneApart();
+    for (let i = 0; i < this.queue.length; i++) {
+      const first = this.queue[i];
+      const j = this.queue.findIndex((other, k) => k > i && this.mayMeet(first, other));
+      if (j === -1) continue;
+      const second = this.queue[j];
+      this.queue.splice(j, 1);
+      this.queue.splice(i, 1);
+      first.inQueue = second.inQueue = false;
+      this.pair(first, second);
+      i--;
+    }
+  }
+
   relay(peer: Peer, msg: ServerMessage): boolean {
     if (!peer.partner) return false;
     peer.partner.send(msg);
@@ -93,7 +118,6 @@ export class Matchmaker {
     first.partner = second;
     second.partner = first;
     first.chat = second.chat = { lines: [] };
-    this.recentPairs.set(pairKey(first, second), this.now());
     first.send({ type: 'matched', initiator: true, peerTextOnly: second.textOnly });
     second.send({ type: 'matched', initiator: false, peerTextOnly: first.textOnly });
   }
@@ -104,13 +128,18 @@ export class Matchmaker {
     peer.partner = null;
     partner.partner = null;
     peer.chat = partner.chat = null;
+    this.keepApart(peer, partner, this.cooldownMs);
     partner.send({ type: 'partner_left' });
   }
 
-  private pruneRecent(): void {
-    const cutoff = this.now() - this.cooldownMs;
-    for (const [key, at] of this.recentPairs) {
-      if (at <= cutoff) this.recentPairs.delete(key);
+  private mayMeet(a: Peer, b: Peer): boolean {
+    return (this.apartUntil.get(pairKey(a, b)) ?? 0) <= this.now();
+  }
+
+  private pruneApart(): void {
+    const now = this.now();
+    for (const [key, until] of this.apartUntil) {
+      if (until <= now) this.apartUntil.delete(key);
     }
   }
 }

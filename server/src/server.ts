@@ -16,6 +16,8 @@ import { parseClientMessage } from './validate.ts';
 
 const HEARTBEAT_MS = 30_000;
 const CLEANUP_MS = 60 * 60 * 1000;
+const SWEEP_MS = 5_000;
+const REPORTED_APART_MS = 24 * 60 * 60 * 1000;
 
 export interface ServerOptions {
   port: number;
@@ -134,6 +136,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   function report(client: Client, reason: Extract<ClientMessage, { type: 'report' }>['reason']): void {
     const partner = client.partner;
     const lines = client.chat?.lines ?? [];
+    if (partner) matchmaker.keepApart(client, partner, REPORTED_APART_MS);
     matchmaker.next(client);
     if (!partner) return fail(client, 'not_in_chat', 'The chat had already ended, so your report was not sent.');
     if (!reportLimiter.hit(client.deviceId)) {
@@ -242,6 +245,8 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     }
   }, HEARTBEAT_MS);
 
+  const sweep = setInterval(() => matchmaker.sweep(), SWEEP_MS);
+
   const cleanup = setInterval(() => {
     store.purge(now());
     joinLimiter.prune();
@@ -256,6 +261,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     store,
     async close() {
       clearInterval(heartbeat);
+      clearInterval(sweep);
       clearInterval(cleanup);
       for (const ws of wss.clients) ws.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

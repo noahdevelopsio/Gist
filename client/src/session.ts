@@ -114,7 +114,8 @@ export class GistSession {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.closePeer();
-      this.set({ status: 'disconnected' });
+      this.state.localStream?.getTracks().forEach((t) => t.stop());
+      this.set({ status: 'disconnected', localStream: null });
       this.addLine('system', 'Lost connection to the server.');
     };
   }
@@ -174,20 +175,27 @@ export class GistSession {
         });
         await this.createPeer(msg.initiator);
         break;
+      // Next can close the connection between these steps; stop quietly if it does.
       case 'offer': {
-        if (!this.pc) return;
-        await this.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        const pc = this.pc;
+        if (!pc) return;
+        await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        if (this.pc !== pc) return;
         await this.flushCandidates();
-        const answer = await this.pc.createAnswer();
-        await this.pc.setLocalDescription(answer);
+        const answer = await pc.createAnswer();
+        if (this.pc !== pc) return;
+        await pc.setLocalDescription(answer);
+        if (this.pc !== pc) return;
         this.send({ type: 'answer', sdp: answer.sdp ?? '' });
         break;
       }
-      case 'answer':
-        if (!this.pc) return;
-        await this.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
-        await this.flushCandidates();
+      case 'answer': {
+        const pc = this.pc;
+        if (!pc) return;
+        await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        if (this.pc === pc) await this.flushCandidates();
         break;
+      }
       case 'ice':
         if (!this.pc) return;
         if (this.pc.remoteDescription) await this.pc.addIceCandidate(msg.candidate);
