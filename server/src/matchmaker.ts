@@ -41,10 +41,12 @@ export class Matchmaker {
   private apartUntil = new Map<string, number>();
   private now: () => number;
   private cooldownMs: number;
+  private onPair: () => void;
 
-  constructor(options: { now?: () => number; cooldownMs?: number } = {}) {
+  constructor(options: { now?: () => number; cooldownMs?: number; onPair?: () => void } = {}) {
     this.now = options.now ?? Date.now;
     this.cooldownMs = options.cooldownMs ?? REPAIR_COOLDOWN_MS;
+    this.onPair = options.onPair ?? (() => {});
   }
 
   get queueLength(): number {
@@ -120,6 +122,7 @@ export class Matchmaker {
     first.chat = second.chat = { lines: [] };
     first.send({ type: 'matched', initiator: true, peerTextOnly: second.textOnly });
     second.send({ type: 'matched', initiator: false, peerTextOnly: first.textOnly });
+    this.onPair();
   }
 
   private endChat(peer: Peer): void {

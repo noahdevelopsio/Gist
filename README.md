@@ -38,6 +38,7 @@ Server (`server/.env`, see [server/.env.example](server/.env.example)):
 | `TRUST_PROXY` | Leave empty | Required: `1`, so visitor IPs come from Cloudflare's `CF-Connecting-IP` header |
 | `ALLOWED_ORIGINS` | Leave empty (any origin) | Required: the website's address, e.g. `https://example.com` |
 | `TURN_KEY_ID`, `TURN_KEY_SECRET` | Optional; STUN only without them | Recommended: Cloudflare TURN key |
+| `NTFY_URL` | Optional; no alerts without it | Recommended: an [ntfy](https://ntfy.sh) topic such as `https://ntfy.sh/<long-random-name>`, for a phone alert on every "minor" report |
 | `HOST`, `PORT` | `127.0.0.1`, `8787` | Same |
 | `DB_PATH` | `gist.sqlite` | `/var/lib/gist/gist.sqlite` |
 

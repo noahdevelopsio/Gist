@@ -21,6 +21,16 @@ export interface Config {
   trustProxy: boolean;
   allowedOrigins: string[] | null;
   turn: { keyId: string; keySecret: string } | null;
+  /** ntfy topic URL for push alerts about "minor" reports. */
+  ntfyUrl: string | null;
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -39,7 +49,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: env.TRUST_PROXY === '1',
     allowedOrigins: origins.length ? origins : null,
     turn: env.TURN_KEY_ID && env.TURN_KEY_SECRET ? { keyId: env.TURN_KEY_ID, keySecret: env.TURN_KEY_SECRET } : null,
+    ntfyUrl: env.NTFY_URL?.trim() || null,
   };
+
+  if (config.ntfyUrl && !isHttpsUrl(config.ntfyUrl)) {
+    throw new Error(`NTFY_URL must be an https address like https://ntfy.sh/your-topic (got: ${config.ntfyUrl})`);
+  }
 
   if (production) {
     const required = ['TURNSTILE_SECRET', 'ADMIN_PASSWORD', 'TRUST_PROXY', 'ALLOWED_ORIGINS'];

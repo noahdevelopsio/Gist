@@ -1,12 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BAN_DURATIONS } from '../../shared/protocol.ts';
-import type { AdminBan, BanDuration } from '../../shared/protocol.ts';
+import type { AdminBan, AdminDeviceHistory, AdminStats, BanDuration } from '../../shared/protocol.ts';
 import type { Store } from './db.ts';
 import type { Moderation } from './moderation.ts';
 import { RateLimiter } from './rateLimit.ts';
 
 const MAX_BODY = 10 * 1024;
+const RESOLVED_SHOWN = 50;
 
 export interface AdminDeps {
   store: Store;
@@ -14,6 +15,7 @@ export interface AdminDeps {
   password: string | null;
   clientIp(req: IncomingMessage): string;
   onBan(ban: AdminBan): void;
+  stats(): AdminStats;
   now: () => number;
 }
 
@@ -79,7 +81,20 @@ export function createAdminHandler(deps: AdminDeps) {
     if (req.method === 'GET') {
       if (route === 'GET /api/admin/reports') send(res, 200, deps.store.listOpenReports());
       else if (route === 'GET /api/admin/bans') send(res, 200, deps.store.listActiveBans(deps.now()));
-      else send(res, 404, { error: 'Not found.' });
+      else if (route === 'GET /api/admin/stats') send(res, 200, deps.stats());
+      else if (route === 'GET /api/admin/reports/resolved') send(res, 200, deps.store.listResolvedReports(RESOLVED_SHOWN));
+      else if (route === 'GET /api/admin/device') {
+        const deviceId = url.searchParams.get('id') ?? '';
+        if (!deviceId || deviceId.length > 200) send(res, 400, { error: 'Give a device ID.' });
+        else {
+          const history: AdminDeviceHistory = {
+            deviceId,
+            reports: deps.store.reportsAgainst(deviceId),
+            bans: deps.store.activeBansFor(deviceId, deps.now()),
+          };
+          send(res, 200, history);
+        }
+      } else send(res, 404, { error: 'Not found.' });
       return true;
     }
 

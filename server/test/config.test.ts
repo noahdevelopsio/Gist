@@ -32,6 +32,14 @@ test('production refuses TRUST_PROXY other than 1', () => {
   assert.throws(() => loadConfig({ ...good, TRUST_PROXY: '0' }), /TRUST_PROXY/);
 });
 
+test('NTFY_URL must be an https address', () => {
+  assert.equal(loadConfig({ ...good, NTFY_URL: 'https://ntfy.sh/topic' }).ntfyUrl, 'https://ntfy.sh/topic');
+  assert.equal(loadConfig(good).ntfyUrl, null);
+  for (const url of ['ntfy.sh/topic', 'http://ntfy.sh/topic']) {
+    assert.throws(() => loadConfig({ ...good, NTFY_URL: url }), /NTFY_URL/);
+  }
+});
+
 test('development falls back to the test secret', () => {
   assert.equal(loadConfig({}).turnstileSecret, '1x0000000000000000000000000000000AA');
 });

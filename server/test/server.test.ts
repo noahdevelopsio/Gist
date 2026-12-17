@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createServer } from '../src/server.ts';
 import type { GistServer } from '../src/server.ts';
-import type { AdminBan, AdminReport, ClientMessage, IceServer, ServerMessage } from '../../shared/protocol.ts';
+import type { AdminBan, AdminDeviceHistory, AdminReport, ClientMessage, IceServer, ServerMessage } from '../../shared/protocol.ts';
 import type { ServerOptions } from '../src/server.ts';
 
 const PASSWORD = 'test-password';
@@ -251,6 +251,40 @@ test('reporters are told whether their report was sent', () =>
     assert.equal(((await a.next()) as { code: string }).code, 'not_in_chat');
   }));
 
+test('admin stats count who is online, waiting and in a chat', () =>
+  withServer(async ({ connect, api }) => {
+    await pair(connect);
+    const waiting = await connect();
+    waiting.join();
+    assert.deepEqual(await waiting.next(), { type: 'waiting' });
+    assert.deepEqual(await (await api('/api/admin/stats')).json(), {
+      online: 3, waiting: 1, inChat: 2, peak24h: 3, chats24h: 1,
+    });
+  }));
+
+test('"minor" reports send a push alert without personal details', () => {
+  const alerts: string[] = [];
+  return withServer(
+    async ({ connect }) => {
+      const [a, b] = await pair(connect);
+      a.send({ type: 'report', reason: 'spam' });
+      assert.deepEqual(await a.next(), { type: 'waiting' });
+      assert.deepEqual(await a.next(), { type: 'report_received' });
+      assert.equal(alerts.length, 0, 'other reasons do not alert');
+      a.ws.close();
+      await a.closed;
+
+      const [c] = await pair(connect);
+      c.send({ type: 'report', reason: 'minor' });
+      assert.deepEqual(await c.next(), { type: 'waiting' });
+      assert.deepEqual(await c.next(), { type: 'report_received' });
+      assert.equal(alerts.length, 1);
+      assert.ok(!alerts[0].includes(b.deviceId) && !alerts[0].includes(c.deviceId));
+    },
+    { alert: (title, message) => alerts.push(`${title} ${message}`) },
+  );
+});
+
 test('after 10 wrong admin passwords even the right one is refused', () =>
   withServer(async ({ api }) => {
     for (let i = 0; i < 10; i++) assert.equal((await api('/api/admin/reports', {}, 'wrong')).status, 401);
@@ -295,6 +329,14 @@ test('admin API: auth, report list with transcript, ban, lift', () =>
     await b.closed;
 
     assert.equal((await (await api('/api/admin/reports')).json()).length, 0);
+    const resolved = (await (await api('/api/admin/reports/resolved')).json()) as AdminReport[];
+    assert.deepEqual(resolved.map((r) => [r.id, r.status]), [[reports[0].id, 'banned']]);
+    assert.equal(typeof resolved[0].resolvedAt, 'number');
+
+    const history = (await (await api(`/api/admin/device?id=${b.deviceId}`)).json()) as AdminDeviceHistory;
+    assert.deepEqual(history.reports.map((r) => r.id), [reports[0].id]);
+    assert.deepEqual(history.bans.map((x) => x.id), [ban.id]);
+
     const lift = { method: 'POST', body: JSON.stringify({ createdAt: ban.createdAt }) };
     assert.equal((await api(`/api/admin/bans/${ban.id}/lift`, lift)).status, 200);
 

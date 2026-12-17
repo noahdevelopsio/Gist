@@ -81,9 +81,9 @@ export class Moderation {
   /** Null if the report is gone or already resolved, so a double click can't make a second ban. */
   banFromReport(report: RecordRef, duration: BanDuration): AdminBan | null {
     return this.store.transaction(() => {
-      const target = this.store.getReportTarget(report);
-      if (!target || !this.store.resolveReport(report, 'banned')) return null;
       const now = this.now();
+      const target = this.store.getReportTarget(report);
+      if (!target || !this.store.resolveReport(report, 'banned', now)) return null;
       this.store.liftReviewBans(target.reportedDevice, now);
       const expiresAt = DURATIONS[duration] === null ? null : now + DURATIONS[duration];
       return this.ban({ deviceId: target.reportedDevice, ip: target.reportedIp }, expiresAt, 'admin', report.id);
@@ -93,9 +93,10 @@ export class Moderation {
   /** Dismissing a report also ends any review suspension of the same user. */
   dismissReport(report: RecordRef): boolean {
     return this.store.transaction(() => {
+      const now = this.now();
       const target = this.store.getReportTarget(report);
-      if (!target || !this.store.resolveReport(report, 'dismissed')) return false;
-      this.store.liftReviewBans(target.reportedDevice, this.now());
+      if (!target || !this.store.resolveReport(report, 'dismissed', now)) return false;
+      this.store.liftReviewBans(target.reportedDevice, now);
       return true;
     });
   }

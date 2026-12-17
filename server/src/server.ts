@@ -3,8 +3,11 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MESSAGE_INTERVAL_MS } from '../../shared/protocol.ts';
-import type { AdminBan, ClientMessage, ErrorCode } from '../../shared/protocol.ts';
+import type { AdminBan, AdminStats, ClientMessage, ErrorCode } from '../../shared/protocol.ts';
+import { Activity } from './activity.ts';
 import { createAdminHandler } from './admin.ts';
+import { noAlert } from './alert.ts';
+import type { Alert } from './alert.ts';
 import { Store } from './db.ts';
 import { Matchmaker, recordLine } from './matchmaker.ts';
 import type { Peer } from './matchmaker.ts';
@@ -30,6 +33,7 @@ export interface ServerOptions {
   trustProxy: boolean;
   /** Browser origins allowed to connect. null allows any (development). */
   allowedOrigins: string[] | null;
+  alert?: Alert;
   now?: () => number;
 }
 
@@ -50,7 +54,9 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   const now = options.now ?? Date.now;
   const store = new Store(options.dbPath);
   const moderation = new Moderation(store, now);
-  const matchmaker = new Matchmaker({ now });
+  const activity = new Activity(now);
+  const alert = options.alert ?? noAlert;
+  const matchmaker = new Matchmaker({ now, onPair: () => activity.chatStarted() });
   const passes = createPasses(now);
   const clients = new Set<Client>();
   const joinLimiter = new RateLimiter(30, 60_000, now);
@@ -68,7 +74,20 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     }
   }
 
-  const admin = createAdminHandler({ store, moderation, password: options.adminPassword, clientIp, onBan: enforce, now });
+  function stats(): AdminStats {
+    activity.online(clients.size);
+    const { peak, chats } = activity.last24h();
+    const counts = { online: clients.size, waiting: 0, inChat: 0, peak24h: peak, chats24h: chats };
+    for (const client of clients) {
+      if (client.inQueue) counts.waiting++;
+      else if (client.partner) counts.inChat++;
+    }
+    return counts;
+  }
+
+  const admin = createAdminHandler({
+    store, moderation, password: options.adminPassword, clientIp, onBan: enforce, stats, now,
+  });
 
   function originAllowed(origin: string | undefined): boolean {
     return options.allowedOrigins === null || (!!origin && options.allowedOrigins.includes(origin));
@@ -165,6 +184,14 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     });
     client.send({ type: 'report_received' });
     if (ban) enforce(ban);
+    if (reason === 'minor') {
+      alert(
+        'Gist: urgent report',
+        ban?.reason === 'minor_review'
+          ? 'Someone reported as possibly under 18 is suspended until you review it.'
+          : 'Someone was reported as possibly under 18. Please review it.',
+      );
+    }
   }
 
   async function handle(client: Client, msg: ClientMessage): Promise<void> {
@@ -227,6 +254,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
       },
     };
     clients.add(client);
+    activity.online(clients.size);
 
     ws.on('pong', () => alive.add(ws));
     ws.on('message', (data, isBinary) => {

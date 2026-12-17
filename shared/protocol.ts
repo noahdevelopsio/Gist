@@ -60,10 +60,28 @@ export interface AdminReport {
   createdAt: number;
   reason: ReportReason;
   status: 'open' | 'banned' | 'dismissed';
+  /** When a moderator banned or dismissed it. Null while open, and for reports resolved before this was recorded. */
+  resolvedAt: number | null;
   reporterDevice: string;
   reportedDevice: string;
   messages: { from: 'reporter' | 'reported'; text: string; at: number }[];
   reportsAgainstDevice: number;
+}
+
+/** Counts of connected people now, and activity over the last 24 hours (reset when the server restarts). */
+export interface AdminStats {
+  online: number;
+  waiting: number;
+  inChat: number;
+  peak24h: number;
+  chats24h: number;
+}
+
+/** Everything stored about one device. Ended bans are deleted, so only active ones appear. */
+export interface AdminDeviceHistory {
+  deviceId: string;
+  reports: AdminReport[];
+  bans: AdminBan[];
 }
 
 export interface AdminBan {

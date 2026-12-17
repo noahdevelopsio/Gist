@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { BAN_DURATIONS } from '../../shared/protocol.ts';
-import type { AdminBan, AdminReport, BanDuration } from '../../shared/protocol.ts';
+import type { AdminBan, AdminDeviceHistory, AdminReport, AdminStats, BanDuration } from '../../shared/protocol.ts';
 import { SERVER_URL } from './config.ts';
 import { REASON_LABELS } from './reasons.ts';
 import { Icon } from './Shell.tsx';
 
 const PASSWORD_KEY = 'gist.adminPassword';
+const STATS_REFRESH_MS = 10_000;
+const CLOCK_TICK_MS = 30_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 class AuthError extends Error {}
 
@@ -25,23 +29,152 @@ async function api<T>(password: string, path: string, body?: unknown): Promise<T
 const short = (id: string) => id.slice(0, 8);
 const when = (t: number) => new Date(t).toLocaleString();
 
+function timeLeft(until: number, now: number): string {
+  const ms = until - now;
+  if (ms < MINUTE) return 'ends in under a minute';
+  if (ms < HOUR) return `ends in ${Math.floor(ms / MINUTE)} min`;
+  if (ms < 48 * HOUR) return `ends in ${Math.floor(ms / HOUR)}h`;
+  return `ends in ${Math.floor(ms / (24 * HOUR))} days`;
+}
+
+const banReason = (b: AdminBan) => (b.reason === 'minor_review' ? 'awaiting review' : b.reason.replace('_', ' '));
+const outcome = (r: AdminReport) => (r.status === 'banned' ? 'Banned' : r.status === 'dismissed' ? 'Dismissed' : 'Open');
+
+function DeviceButton({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
+  return (
+    <button type="button" className="link-button" title="Show this device's history"
+      onClick={(e) => {
+        // Inside a <summary>, a click would also open or close the report.
+        e.preventDefault();
+        onOpen(id);
+      }}>
+      {short(id)}
+    </button>
+  );
+}
+
+function Transcript({ report }: { report: AdminReport }) {
+  if (report.messages.length === 0) return <p className="muted">No text messages in this chat.</p>;
+  return (
+    <ol className="transcript">
+      {report.messages.map((m, i) => (
+        <li key={i} className={m.from}>
+          <strong>{m.from === 'reported' ? 'Reported' : 'Reporter'}:</strong> {m.text}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** A resolved or historical report: one line, with the chat behind a toggle. */
+function ReportSummary({ report, onDevice }: { report: AdminReport; onDevice?: (id: string) => void }) {
+  return (
+    <details className="report-summary">
+      <summary>
+        <span className="badge">{REASON_LABELS[report.reason]}</span>
+        <span className={`outcome ${report.status}`}>{outcome(report)}</span>
+        <span className="muted">
+          reported {when(report.createdAt)}
+          {report.resolvedAt && ` · resolved ${when(report.resolvedAt)}`}
+        </span>
+        {onDevice && (
+          <span className="muted">
+            device <DeviceButton id={report.reportedDevice} onOpen={onDevice} />
+          </span>
+        )}
+      </summary>
+      <Transcript report={report} />
+    </details>
+  );
+}
+
+function BansTable({ bans, now, title, onDevice, onLift }: {
+  bans: AdminBan[];
+  now: number;
+  title: string;
+  onDevice?: (id: string) => void;
+  onLift: (ban: AdminBan) => void;
+}) {
+  return (
+    <div className="table-scroll" role="region" aria-labelledby={title} tabIndex={0}>
+      <table className="bans" aria-labelledby={title}>
+        <thead>
+          <tr>
+            <th scope="col">Device</th>
+            <th scope="col">Reason</th>
+            <th scope="col">Since</th>
+            <th scope="col">Until</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bans.map((b) => (
+            <tr key={b.id}>
+              <td>{onDevice ? <DeviceButton id={b.deviceId} onOpen={onDevice} /> : short(b.deviceId)}</td>
+              <td>{banReason(b)}</td>
+              <td>{when(b.createdAt)}</td>
+              <td>
+                {b.expiresAt ? (
+                  <>
+                    <strong>{timeLeft(b.expiresAt, now)}</strong>
+                    <span className="muted until">{when(b.expiresAt)}</span>
+                  </>
+                ) : b.reason === 'minor_review' ? 'until reviewed' : 'permanent'}
+              </td>
+              <td>
+                <button onClick={() => onLift(b)}>Lift</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Section({ id, title, count, children }: { id: string; title: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="admin-section" aria-labelledby={id}>
+      <h2 id={id}>
+        {title} {count !== undefined && <span className="count">{count}</span>}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
 export function Admin() {
   const [password, setPassword] = useState(() => sessionStorage.getItem(PASSWORD_KEY) ?? '');
   const [loggedIn, setLoggedIn] = useState(false);
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [resolved, setResolved] = useState<AdminReport[]>([]);
   const [bans, setBans] = useState<AdminBan[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [device, setDevice] = useState<AdminDeviceHistory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const deviceRef = useRef<HTMLElement>(null);
 
-  const load = useCallback(async (pw: string) => {
+  const loadDevice = useCallback(async (pw: string, id: string) => {
+    setDevice(await api<AdminDeviceHistory>(pw, `/device?id=${encodeURIComponent(id)}`));
+  }, []);
+
+  const load = useCallback(async (pw: string, deviceId?: string) => {
     setLoading(true);
     try {
-      const [r, b] = await Promise.all([
+      const [r, done, b, s] = await Promise.all([
         api<AdminReport[]>(pw, '/reports'),
+        api<AdminReport[]>(pw, '/reports/resolved'),
         api<AdminBan[]>(pw, '/bans'),
+        api<AdminStats>(pw, '/stats'),
+        deviceId ? loadDevice(pw, deviceId) : null,
       ]);
       setReports(r);
+      setResolved(done);
       setBans(b);
+      setStats(s);
+      setNow(Date.now());
       setLoggedIn(true);
       setError(null);
       sessionStorage.setItem(PASSWORD_KEY, pw);
@@ -54,21 +187,46 @@ export function Admin() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadDevice]);
 
   const [savedPassword] = useState(password);
   useEffect(() => {
     if (savedPassword) load(savedPassword);
   }, [load, savedPassword]);
 
-  const act = async (path: string, body: { createdAt: number; duration?: BanDuration }) => {
+  // Only the counts and clock update on their own, so a list never changes under the moderator's cursor.
+  useEffect(() => {
+    if (!loggedIn) return;
+    const stats = setInterval(() => {
+      if (!document.hidden) api<AdminStats>(password, '/stats').then(setStats, () => {});
+    }, STATS_REFRESH_MS);
+    const clock = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
+    return () => {
+      clearInterval(stats);
+      clearInterval(clock);
+    };
+  }, [loggedIn, password]);
+
+  const openDevice = async (id: string) => {
     try {
-      await api(password, path, body);
-      await load(password);
+      await loadDevice(password, id);
+      setError(null);
+      requestAnimationFrame(() => deviceRef.current?.focus());
     } catch (err) {
       setError((err as Error).message);
     }
   };
+
+  const act = async (path: string, body: { createdAt: number; duration?: BanDuration }) => {
+    try {
+      await api(password, path, body);
+    } catch (err) {
+      setError((err as Error).message);
+      return;
+    }
+    await load(password, device?.deviceId);
+  };
+  const lift = (b: AdminBan) => act(`/bans/${b.id}/lift`, { createdAt: b.createdAt });
 
   if (!loggedIn) {
     const submit = (e: FormEvent) => {
@@ -104,34 +262,54 @@ export function Admin() {
       <header className="admin-header">
         <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
         <h1>Moderation</h1>
-        <button onClick={() => load(password)} disabled={loading}><Icon name="refresh" /> {loading ? 'Refreshing…' : 'Refresh'}</button>
+        <button onClick={() => load(password, device?.deviceId)} disabled={loading}>
+          <Icon name="refresh" /> {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
-      <section className="admin-section" aria-labelledby="reports-title">
-        <h2 id="reports-title">Open reports <span className="count">{reports.length}</span></h2>
-        {reports.length === 0 && <p className="muted admin-empty">No open reports.</p>}
+      {stats && (
+        <dl className="stats" aria-label="Activity">
+          <div><dt>Online</dt><dd>{stats.online}</dd></div>
+          <div><dt>Waiting</dt><dd>{stats.waiting}</dd></div>
+          <div><dt>In a chat</dt><dd>{stats.inChat}</dd></div>
+          <div><dt>Peak, last 24h</dt><dd>{stats.peak24h}</dd></div>
+          <div><dt>Chats, last 24h</dt><dd>{stats.chats24h}</dd></div>
+        </dl>
+      )}
+      {stats && <p className="muted stats-note">Last-24h figures start again from zero when the server restarts.</p>}
 
+      {device && (
+        <section className="admin-section device-history" aria-labelledby="device-title" ref={deviceRef} tabIndex={-1}>
+          <header className="device-header">
+            <h2 id="device-title">Device {short(device.deviceId)}</h2>
+            <button type="button" className="icon-button" onClick={() => setDevice(null)} aria-label="Close device history">
+              <Icon name="close" />
+            </button>
+          </header>
+          <p className="muted">
+            {device.reports.length} report{device.reports.length === 1 ? '' : 's'} in the last 30 days. Ended bans
+            are deleted, so only active ones are shown.
+          </p>
+          {device.bans.length > 0 && (
+            <BansTable bans={device.bans} now={now} title="device-title" onLift={lift} />
+          )}
+          {device.reports.map((r) => <ReportSummary key={r.id} report={r} />)}
+        </section>
+      )}
+
+      <Section id="reports-title" title="Open reports" count={reports.length}>
+        {reports.length === 0 && <p className="muted admin-empty">No open reports.</p>}
         {reports.map((r) => (
           <article key={r.id} className={`report ${r.reason === 'minor' ? 'urgent' : ''}`}>
             <header>
               <span className="badge">{REASON_LABELS[r.reason]}</span>
               <span className="muted">{when(r.createdAt)}</span>
               <span className="muted">
-                Reported device {short(r.reportedDevice)} · {r.reportsAgainstDevice} report
-                {r.reportsAgainstDevice === 1 ? '' : 's'} in total
+                Reported device <DeviceButton id={r.reportedDevice} onOpen={openDevice} /> ·{' '}
+                {r.reportsAgainstDevice} report{r.reportsAgainstDevice === 1 ? '' : 's'} in total
               </span>
             </header>
-            {r.messages.length > 0 ? (
-              <ol className="transcript">
-                {r.messages.map((m, i) => (
-                  <li key={i} className={m.from}>
-                    <strong>{m.from === 'reported' ? 'Reported' : 'Reporter'}:</strong> {m.text}
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="muted">No text messages in this chat.</p>
-            )}
+            <Transcript report={r} />
             <div className="actions">
               {BAN_DURATIONS.map((d: BanDuration) => (
                 <button key={d} className="danger"
@@ -143,39 +321,17 @@ export function Admin() {
             </div>
           </article>
         ))}
-      </section>
-      <section className="admin-section" aria-labelledby="bans-title">
-        <h2 id="bans-title">Active bans <span className="count">{bans.length}</span></h2>
+      </Section>
+
+      <Section id="bans-title" title="Active bans" count={bans.length}>
         {bans.length === 0 && <p className="muted admin-empty">No active bans.</p>}
-        {bans.length > 0 && (
-          <div className="table-scroll" role="region" aria-labelledby="bans-title" tabIndex={0}>
-            <table className="bans" aria-labelledby="bans-title">
-              <thead>
-                <tr>
-                  <th scope="col">Device</th>
-                  <th scope="col">Reason</th>
-                  <th scope="col">Since</th>
-                  <th scope="col">Until</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {bans.map((b) => (
-                  <tr key={b.id}>
-                    <td>{short(b.deviceId)}</td>
-                    <td>{b.reason === 'minor_review' ? 'awaiting review' : b.reason.replace('_', ' ')}</td>
-                    <td>{when(b.createdAt)}</td>
-                    <td>{b.expiresAt ? when(b.expiresAt) : b.reason === 'minor_review' ? 'review' : 'permanent'}</td>
-                    <td>
-                      <button onClick={() => act(`/bans/${b.id}/lift`, { createdAt: b.createdAt })}>Lift</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        {bans.length > 0 && <BansTable bans={bans} now={now} title="bans-title" onDevice={openDevice} onLift={lift} />}
+      </Section>
+
+      <Section id="resolved-title" title="Recently resolved">
+        {resolved.length === 0 && <p className="muted admin-empty">No resolved reports yet.</p>}
+        {resolved.map((r) => <ReportSummary key={r.id} report={r} onDevice={openDevice} />)}
+      </Section>
     </main>
   );
 }

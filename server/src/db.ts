@@ -49,7 +49,8 @@ const TABLES = {
     reported_device TEXT NOT NULL,
     reported_ip TEXT NOT NULL,
     messages TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open'
+    status TEXT NOT NULL DEFAULT 'open',
+    resolved_at INTEGER
   )`,
   bans: `(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,9 +70,25 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS bans_ip ON bans (ip);
 `;
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const ACTIVE_BAN = 'lifted_at IS NULL AND (expires_at IS NULL OR expires_at > :now)';
+
+const REPORT_COLUMNS = `r.*, (SELECT COUNT(*) FROM reports x WHERE x.reported_device = r.reported_device) AS against`;
+
+function toReport(row: Row): AdminReport {
+  return {
+    id: row.id as number,
+    createdAt: row.created_at as number,
+    reason: row.reason as ReportReason,
+    status: row.status as AdminReport['status'],
+    resolvedAt: (row.resolved_at as number | null) ?? null,
+    reporterDevice: row.reporter_device as string,
+    reportedDevice: row.reported_device as string,
+    messages: JSON.parse(row.messages as string) as TranscriptLine[],
+    reportsAgainstDevice: row.against as number,
+  };
+}
 
 function toBan(row: Row): AdminBan {
   return {
@@ -98,7 +115,14 @@ export class Store {
     this.db.exec(INDEXES);
   }
 
-  /** Version 1: rebuild tables made before AUTOINCREMENT, keeping every row and ID. */
+  private columns(table: string): string[] {
+    return (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((c) => c.name as string);
+  }
+
+  /**
+   * Version 1: rebuild tables made before AUTOINCREMENT, keeping every row and ID.
+   * Version 2: record when a report was resolved.
+   */
   private migrate(): void {
     const version = (this.db.prepare('PRAGMA user_version').get() as Row).user_version as number;
     if (version >= SCHEMA_VERSION) return;
@@ -108,13 +132,16 @@ export class Store {
       for (const [name, columns] of Object.entries(TABLES)) {
         const row = this.db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) as Row;
         if (/AUTOINCREMENT/i.test(row.sql as string)) continue;
-        const names = (this.db.prepare(`PRAGMA table_info(${name})`).all() as Row[]).map((c) => c.name).join(', ');
+        const names = this.columns(name).join(', ');
         this.db.exec(`
           CREATE TABLE ${name}_new ${columns};
           INSERT INTO ${name}_new (${names}) SELECT ${names} FROM ${name};
           DROP TABLE ${name};
           ALTER TABLE ${name}_new RENAME TO ${name};
         `);
+      }
+      if (!this.columns('reports').includes('resolved_at')) {
+        this.db.exec('ALTER TABLE reports ADD COLUMN resolved_at INTEGER');
       }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec('COMMIT');
@@ -197,11 +224,11 @@ export class Store {
   }
 
   /** Closes an open report. False if it is gone or already resolved. */
-  resolveReport(ref: RecordRef, status: Exclude<AdminReport['status'], 'open'>): boolean {
+  resolveReport(ref: RecordRef, status: Exclude<AdminReport['status'], 'open'>, now: number): boolean {
     return (
       this.db
-        .prepare(`UPDATE reports SET status = ? WHERE id = ? AND created_at = ? AND status = 'open'`)
-        .run(status, ref.id, ref.createdAt).changes > 0
+        .prepare(`UPDATE reports SET status = ?, resolved_at = ? WHERE id = ? AND created_at = ? AND status = 'open'`)
+        .run(status, now, ref.id, ref.createdAt).changes > 0
     );
   }
 
@@ -222,21 +249,37 @@ export class Store {
   listOpenReports(): AdminReport[] {
     const rows = this.db
       .prepare(
-        `SELECT r.*, (SELECT COUNT(*) FROM reports x WHERE x.reported_device = r.reported_device) AS against
-         FROM reports r WHERE status = 'open'
+        `SELECT ${REPORT_COLUMNS} FROM reports r WHERE status = 'open'
          ORDER BY reason = 'minor' DESC, created_at DESC`,
       )
       .all() as Row[];
-    return rows.map((row) => ({
-      id: row.id as number,
-      createdAt: row.created_at as number,
-      reason: row.reason as ReportReason,
-      status: row.status as AdminReport['status'],
-      reporterDevice: row.reporter_device as string,
-      reportedDevice: row.reported_device as string,
-      messages: JSON.parse(row.messages as string) as TranscriptLine[],
-      reportsAgainstDevice: row.against as number,
-    }));
+    return rows.map(toReport);
+  }
+
+  /** Banned or dismissed reports, most recently resolved first. */
+  listResolvedReports(limit: number): AdminReport[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${REPORT_COLUMNS} FROM reports r WHERE status != 'open'
+         ORDER BY resolved_at IS NULL, resolved_at DESC, created_at DESC LIMIT ?`,
+      )
+      .all(limit) as Row[];
+    return rows.map(toReport);
+  }
+
+  /** Every stored report against a device, newest first. */
+  reportsAgainst(deviceId: string): AdminReport[] {
+    const rows = this.db
+      .prepare(`SELECT ${REPORT_COLUMNS} FROM reports r WHERE reported_device = ? ORDER BY created_at DESC`)
+      .all(deviceId) as Row[];
+    return rows.map(toReport);
+  }
+
+  activeBansFor(deviceId: string, now: number): AdminBan[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM bans WHERE ${ACTIVE_BAN} AND device_id = :device ORDER BY created_at DESC`)
+      .all({ now, device: deviceId });
+    return (rows as Row[]).map(toBan);
   }
 
   /** Deletes reports past their retention period and bans that have ended or been lifted. */

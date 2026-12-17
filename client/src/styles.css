@@ -428,6 +428,29 @@ input:disabled { background: var(--disabled); }
 .admin-header .back { flex-basis: 100%; }
 .admin-section { margin-block: 1.6rem 2.6rem; }
 .admin-section h2 { margin-bottom: 1rem; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .75rem; margin: 0 0 .6rem; }
+.stats-note { margin: 0 0 1.6rem; font-size: .8rem; }
+.link-button, .link-button:hover:not(:disabled) {
+  display: inline; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none;
+  color: var(--accent-hover); font-weight: 650; font-variant-numeric: tabular-nums;
+  text-decoration: underline; text-underline-offset: .2em;
+}
+.link-button:hover:not(:disabled) { color: var(--accent); }
+.device-history { padding: 1rem; border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--paper); }
+.device-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.device-header h2 { margin: 0; }
+.device-history .bans { margin-block: .75rem; }
+.report-summary { margin-block: .5rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.report-summary summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; padding: .75rem 1rem; font-size: .85rem; cursor: pointer; }
+.report-summary .transcript { margin: 0 1rem 1rem; }
+.report-summary > p { margin: 0 1rem 1rem; }
+.outcome { font-weight: 700; }
+.outcome.banned { color: var(--accent-hover); }
+.outcome.dismissed { color: var(--ok); }
+.bans .until { display: block; font-size: .8rem; }
+.stats div { padding: .9rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.stats dt { color: var(--muted); font-size: .85rem; }
+.stats dd { margin: .2rem 0 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .count { margin-inline-start: .3em; color: var(--accent); font-variant-numeric: tabular-nums; }
 .report, .admin-empty { margin-block: .75rem; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
 .report.urgent { border-color: var(--accent); }

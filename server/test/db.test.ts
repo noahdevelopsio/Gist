@@ -45,11 +45,47 @@ test('an existing database is migrated without losing rows or reusing IDs', (t) 
   store.liftBan({ id: 5, createdAt: 100 }, 300);
   store.purge(400);
   assert.equal(store.addBan(ban('y'), 500).id, 6, 'ID 5 is not reused after being purged');
+
+  assert.ok(store.resolveReport({ id: 7, createdAt: 100 }, 'dismissed', 450), 'resolved_at column was added');
+  assert.equal(store.listResolvedReports(10)[0].resolvedAt, 450);
   store.close();
 
   const again = new Store(path);
   assert.equal(again.addBan(ban('z'), 600).id, 7, 'reopening does not migrate twice');
   again.close();
+});
+
+test('a version 1 database gains the resolved_at column', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gist-db-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'gist.sqlite');
+
+  const v1 = new DatabaseSync(path);
+  v1.exec(`
+    CREATE TABLE reports (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, reason TEXT NOT NULL,
+      reporter_device TEXT NOT NULL, reporter_ip TEXT NOT NULL, reported_device TEXT NOT NULL,
+      reported_ip TEXT NOT NULL, messages TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open');
+    INSERT INTO reports VALUES (3, 100, 'spam', 'r', 'r-ip', 'x', 'x-ip', '[]', 'banned');
+    PRAGMA user_version = 1;
+  `);
+  v1.close();
+
+  const store = new Store(path);
+  assert.deepEqual(store.listResolvedReports(10).map((r) => [r.id, r.status, r.resolvedAt]), [[3, 'banned', null]]);
+  store.close();
+});
+
+test('device history lists every report against the device, newest first', () => {
+  const store = new Store(':memory:');
+  const report = (device: string, at: number) =>
+    store.addReport({ reason: 'spam', reporterDevice: 'r', reporterIp: '', reportedDevice: device, reportedIp: '', messages: [] }, at);
+  report('x', 1);
+  report('other', 2);
+  report('x', 3);
+  assert.deepEqual(store.reportsAgainst('x').map((r) => r.createdAt), [3, 1]);
+  store.addBan(ban('x'), 4);
+  assert.equal(store.activeBansFor('x', 5).length, 1);
+  assert.equal(store.activeBansFor('other', 5).length, 0);
 });
 
 test('an action naming a reused ID with an old creation time does nothing', () => {
