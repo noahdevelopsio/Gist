@@ -1,6 +1,6 @@
 import type { ClientMessage, IceCandidate, ReportReason, ServerMessage } from '../../shared/protocol.ts';
 import { SERVER_URL } from './config.ts';
-import { clearPass, deviceId, savePass, verifiedPass } from './identity.ts';
+import { clearPass, deviceId, savePass } from './identity.ts';
 
 // Replaced by the server's list (with TURN) once the bot check passes.
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
@@ -80,7 +80,7 @@ export class GistSession {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  async start(turnstileToken: string): Promise<void> {
+  async start(proof: { turnstileToken: string } | { pass: string }): Promise<void> {
     if (this.state.status !== 'idle') return;
     const start = new AbortController();
     this.pendingStart = start;
@@ -106,13 +106,12 @@ export class GistSession {
     const ws = new WebSocket(wsUrl());
     this.ws = ws;
     ws.onopen = () => {
-      const pass = verifiedPass();
       this.send({
         type: 'join',
         textOnly: this.state.textOnly,
         deviceId: deviceId(),
-        turnstileToken,
-        ...(pass ? { pass } : {}),
+        turnstileToken: 'turnstileToken' in proof ? proof.turnstileToken : '',
+        ...('pass' in proof ? { pass: proof.pass } : {}),
       });
     };
     ws.onmessage = (event) => {

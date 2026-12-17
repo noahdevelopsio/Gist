@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { MAX_MESSAGE_LENGTH, REPORT_REASONS } from '../../shared/protocol.ts';
 import { Admin } from './Admin.tsx';
 import { CONTACT_EMAIL } from './config.ts';
-import { ageConfirmed, confirmAge, verifiedPass } from './identity.ts';
+import { ageConfirmed, confirmAge, passTimeLeft, verifiedPass } from './identity.ts';
 import { Rules, Terms } from './pages.tsx';
 import { REASON_LABELS } from './reasons.ts';
 import { GistSession } from './session.ts';
@@ -46,13 +46,25 @@ function Landing({ notice }: { notice: string | null }) {
   const [agreed, setAgreed] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   // Already passed the bot check in this tab within the last 30 minutes: skip it.
-  const [hasPass] = useState(() => verifiedPass() !== null);
+  const [hasPass, setHasPass] = useState(() => verifiedPass() !== null);
+  useEffect(() => {
+    if (!hasPass) return;
+    const timer = setTimeout(() => setHasPass(false), passTimeLeft());
+    return () => clearTimeout(timer);
+  }, [hasPass]);
   const verified = hasPass || token !== null;
   const start = (event: FormEvent) => {
     event.preventDefault();
     if (!verified || !(confirmed || agreed)) return;
+    // Read once here and sent as-is: the server decides if it's still valid after the camera prompt.
+    const pass = token === null ? verifiedPass() : null;
+    if (token === null && pass === null) {
+      // Timers can lag in a sleeping tab: show the bot check before asking for the camera.
+      setHasPass(false);
+      return;
+    }
     if (!confirmed) confirmAge();
-    void session.start(token ?? '');
+    void session.start(token ? { turnstileToken: token } : { pass: pass! });
   };
 
   return (

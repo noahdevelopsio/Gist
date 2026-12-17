@@ -25,20 +25,35 @@ const PASS_KEY = 'gist.verifiedPass';
 // Treat the pass as gone a minute early, so it doesn't expire between showing Start and pressing it.
 const PASS_MARGIN_MS = 60_000;
 
-/** The server's "already passed the bot check" pass, kept for this tab only. */
-export function verifiedPass(): string | null {
+function readPass(): { pass: string; expiresAt: number } | null {
   try {
     const saved = JSON.parse(sessionStorage.getItem(PASS_KEY) ?? 'null') as { pass: string; expiresAt: number } | null;
-    return saved && saved.expiresAt - PASS_MARGIN_MS > Date.now() ? saved.pass : null;
+    return saved && saved.expiresAt - PASS_MARGIN_MS > Date.now() ? saved : null;
   } catch {
     return null;
   }
 }
 
+/** The server's "already passed the bot check" pass, kept for this tab only. */
+export function verifiedPass(): string | null {
+  return readPass()?.pass ?? null;
+}
+
+/** Milliseconds until the pass stops counting, or 0 if there is none. */
+export function passTimeLeft(): number {
+  const saved = readPass();
+  return saved ? saved.expiresAt - PASS_MARGIN_MS - Date.now() : 0;
+}
+
+// Storage can be full or blocked; losing the pass only means another bot check.
 export function savePass(pass: string, expiresAt: number): void {
-  sessionStorage.setItem(PASS_KEY, JSON.stringify({ pass, expiresAt }));
+  try {
+    sessionStorage.setItem(PASS_KEY, JSON.stringify({ pass, expiresAt }));
+  } catch {}
 }
 
 export function clearPass(): void {
-  sessionStorage.removeItem(PASS_KEY);
+  try {
+    sessionStorage.removeItem(PASS_KEY);
+  } catch {}
 }
