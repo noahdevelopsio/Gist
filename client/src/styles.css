@@ -251,6 +251,14 @@ input:disabled { background: var(--disabled); }
 }
 .entry-safety svg { color: var(--accent); }
 .entry-safety a { min-height: 44px; display: inline-flex; align-items: center; }
+.home-ad {
+  width: 100%;
+  max-width: 728px;
+  margin: .75rem auto 2rem;
+  text-align: center;
+}
+.home-ad-label { display: block; margin-bottom: .5rem; color: var(--muted); font-size: .75rem; }
+.home-ad:has(ins[data-ad-status="unfilled"]) { display: none; }
 .guide-icon {
   display: inline-grid;
   place-items: center;

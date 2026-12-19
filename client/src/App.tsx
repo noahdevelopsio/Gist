@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { MAX_MESSAGE_LENGTH, REPORT_REASONS } from '../../shared/protocol.ts';
 import { Admin } from './Admin.tsx';
 import { CONTACT_EMAIL } from './config.ts';
+import { HomeAd } from './HomeAd.tsx';
 import { ageConfirmed, confirmAge, passTimeLeft, verifiedPass } from './identity.ts';
 import { Rules, Terms } from './pages.tsx';
 import { REASON_LABELS } from './reasons.ts';
@@ -112,6 +113,7 @@ function Landing({ notice }: { notice: string | null }) {
       <p className="entry-safety">
         <Icon name="shield" /> Gisty is for adults 18+. <a href="#/rules">Community rules</a>
       </p>
+      <HomeAd />
     </main>
   );
 }
