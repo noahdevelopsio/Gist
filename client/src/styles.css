@@ -78,7 +78,10 @@ main:focus { outline: none; }
   margin-inline: auto;
 }
 
-.shell { display: flex; flex-direction: column; min-height: 100svh; }
+.shell { display: flex; flex-direction: column; min-height: 100vh; }
+@supports (min-height: 100svh) {
+  .shell { min-height: 100svh; }
+}
 .shell > main { flex: 1; }
 
 .skip-link {
@@ -283,7 +286,10 @@ input:disabled { background: var(--disabled); }
   white-space: nowrap;
 }
 .room-wrap { width: calc(100% - 2 * clamp(.5rem, 1.3vw, 1.25rem)); margin-inline: auto; }
-.room-shell { height: 100dvh; min-height: 20rem; }
+.room-shell { height: 100vh; min-height: 20rem; }
+@supports (height: 100dvh) {
+  .room-shell { height: 100dvh; }
+}
 .room-shell .header-inner { min-height: 54px; }
 .room-shell .brand { font-size: 1.85rem; }
 .room-shell .brand img { width: 28px; height: 28px; }
@@ -336,7 +342,22 @@ input:disabled { background: var(--disabled); }
   background: var(--accent);
   border-color: var(--accent);
 }
-.camera-off-icon { font-size: 1.4rem; }
+.local-tile[data-camera-off="true"] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: .25rem;
+}
+.camera-off-icon { display: grid; place-items: center; font-size: 1.4rem; line-height: 1; }
+.local-tile[data-camera-off="true"] .video-label {
+  position: static;
+  padding: 0;
+  background: transparent;
+  font-size: .7rem;
+  line-height: 1.15;
+  text-align: center;
+}
 .videos:has(.media-toggle) .room-notice { max-width: min(36ch, calc(100% - 10rem)); }
 .video-play { position: relative; z-index: 1; }
 .video-play:focus-visible { outline-color: #fff9f1; }
@@ -497,14 +518,28 @@ input:disabled { background: var(--disabled); }
   .hero h1 { font-size: clamp(2.6rem, 6vw, 4rem); }
 }
 
-@media (max-width: 700px) and (orientation: portrait) {
+@media (max-width: 480px), (max-width: 700px) and (orientation: portrait) {
+  .room-shell:has(.room-grid[data-messages="true"]) { min-height: 35rem; }
+  @supports (min-height: 100svh) {
+    .room-shell:has(.room-grid[data-messages="true"]) { min-height: max(100svh, 35rem); }
+  }
   .room-grid[data-messages="true"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1.15fr) minmax(9.75rem, 1fr);
+    grid-template-rows: minmax(0, 1.85fr) minmax(11rem, 1fr);
   }
-  .room-grid[data-text-room="true"] { grid-template-rows: minmax(8.25rem, .45fr) minmax(9.75rem, 1fr); }
+  .room-grid[data-text-room="true"] { grid-template-rows: minmax(10rem, .45fr) minmax(11rem, 1fr); }
+  .room-grid[data-text-room="true"]:has(.local-tile) {
+    grid-template-rows: minmax(15.5rem, .6fr) minmax(11rem, 1fr);
+  }
+  .videos { container-type: size; }
   .local-tile { width: min(27%, 9rem); }
-  .videos:has(.local-tile) .video-placeholder { margin-inline-end: 24%; }
+
+  /* In short split-screen rooms, the preview shares the top edge with the
+     controls, leaving the middle of the remote tile clear for status text. */
+  @container (max-height: 300px) {
+    .local-tile { inset: .65rem auto auto .65rem; }
+    .videos:has(.local-tile) .remote-tile:has(.video-placeholder) { padding-block-start: 5.75rem; }
+  }
 }
 
 @media (max-width: 630px) {
