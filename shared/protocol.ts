@@ -32,6 +32,7 @@ export type ClientMessage =
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }
   | { type: 'ice'; candidate: IceCandidate }
+  | { type: 'camera_state'; enabled: boolean }
   | { type: 'message'; text: string }
   | { type: 'next' }
   | { type: 'reconnect'; offerId: number; accept: boolean }
@@ -50,6 +51,7 @@ export type ServerMessage =
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }
   | { type: 'ice'; candidate: IceCandidate }
+  | { type: 'camera_state'; enabled: boolean }
   | { type: 'message'; text: string }
   | { type: 'partner_left' }
   | { type: 'banned'; until: number | null; underReview: boolean }

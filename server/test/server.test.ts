@@ -118,6 +118,11 @@ test('two clients match, signal, chat, and handle next', () =>
     assert.deepEqual(await a.next(), { type: 'matched', initiator: true, peerTextOnly: true });
     assert.deepEqual(await b.next(), { type: 'matched', initiator: false, peerTextOnly: false });
 
+    a.send({ type: 'camera_state', enabled: false });
+    assert.deepEqual(await b.next(), { type: 'camera_state', enabled: false });
+    a.send({ type: 'camera_state', enabled: true });
+    assert.deepEqual(await b.next(), { type: 'camera_state', enabled: true });
+
     a.send({ type: 'offer', sdp: 'v=0 fake-offer' });
     assert.deepEqual(await b.next(), { type: 'offer', sdp: 'v=0 fake-offer' });
 

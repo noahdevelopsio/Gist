@@ -60,6 +60,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const candidate = parseCandidate(data.candidate);
       return candidate ? { type: 'ice', candidate } : null;
     }
+    case 'camera_state':
+      return typeof data.enabled === 'boolean' ? { type: 'camera_state', enabled: data.enabled } : null;
     case 'message': {
       if (typeof data.text !== 'string') return null;
       const text = data.text.trim();

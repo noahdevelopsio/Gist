@@ -157,6 +157,8 @@ function Chat({ state }: { state: SessionState }) {
   const textRoom = (inChat || state.status === 'partner_left' || state.status === 'disconnected') && state.peerTextOnly;
   const messagesOpen = textRoom || showMessages;
   const remoteStream = state.videoFailed ? null : state.remoteStream;
+  const hasMicrophone = state.localStream?.getAudioTracks().some((track) => track.readyState === 'live') ?? false;
+  const peerCameraOff = inChat && !state.peerCameraOn && !state.peerTextOnly && !state.videoFailed;
   const newestLine = state.lines.at(-1)?.id;
   const unread = messagesOpen ? 0 : state.lines.filter((line) => line.from === 'stranger' && line.id > readThrough).length;
 
@@ -200,15 +202,36 @@ function Chat({ state }: { state: SessionState }) {
           <div className="videos" data-fill={fillVideo}>
             <VideoTile stream={remoteStream} detail={remoteDetail(state)}
               status={state.status} textRoom={textRoom} videoFailed={state.videoFailed}
-              reconnectOffer={state.reconnectOffer} />
-            {state.localStream && <VideoTile stream={state.localStream} local />}
+              cameraOff={peerCameraOff} reconnectOffer={state.reconnectOffer} />
+            {state.localStream && <VideoTile stream={state.localStream} local cameraOff={!state.cameraOn} />}
             {state.notice && <p className="room-notice" role="alert">{state.notice}</p>}
-            {remoteStream && (
-              <button className="icon-button video-fit" type="button" aria-label="Fill video frame"
-                title={fillVideo ? 'Fit video to frame' : 'Fill video frame'} aria-pressed={fillVideo}
-                onClick={() => setFillVideo((fill) => !fill)}>
-                <Icon name={fillVideo ? 'fit' : 'expand'} />
-              </button>
+            {(state.localStream || remoteStream) && (
+              <div className="video-tools" role="group" aria-label="Video controls">
+                {state.localStream && (
+                  <>
+                    <button className="icon-button media-toggle" type="button" aria-label="Mute microphone"
+                      aria-pressed={!state.microphoneOn} disabled={!hasMicrophone}
+                      title={hasMicrophone ? (state.microphoneOn ? 'Mute microphone' : 'Unmute microphone') : 'Microphone unavailable'}
+                      onClick={() => session.toggleMicrophone()}>
+                      <Icon name={state.microphoneOn ? 'mic' : 'micOff'} />
+                    </button>
+                    <button className="icon-button media-toggle" type="button" aria-label="Turn camera off"
+                      aria-pressed={!state.cameraOn} disabled={state.cameraStarting}
+                      aria-busy={state.cameraStarting}
+                      title={state.cameraStarting ? 'Starting camera…' : state.cameraOn ? 'Turn camera off' : 'Turn camera on'}
+                      onClick={() => void session.toggleCamera()}>
+                      <Icon name={state.cameraOn ? 'video' : 'videoOff'} />
+                    </button>
+                  </>
+                )}
+                {remoteStream && !peerCameraOff && (
+                  <button className="icon-button video-fit" type="button" aria-label="Fill video frame"
+                    title={fillVideo ? 'Fit video to frame' : 'Fill video frame'} aria-pressed={fillVideo}
+                    onClick={() => setFillVideo((fill) => !fill)}>
+                    <Icon name={fillVideo ? 'fit' : 'expand'} />
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <div className="controls">
@@ -284,22 +307,26 @@ function remoteDetail(state: SessionState): string | undefined {
       return state.localStream || state.textOnly
         ? 'Connecting you to the chat…'
         : 'Check for a camera and microphone prompt from your browser.';
-    case 'waiting': return state.localStream ? 'Your camera preview is visible only to you while we look.' : 'You can use messages when you’re matched.';
+    case 'waiting':
+      if (state.cameraOn) return 'Your camera preview is visible only to you while we look.';
+      return state.localStream ? 'Your camera is off while we look.' : 'You can use messages when you’re matched.';
     case 'partner_left': return 'Choose Next to meet someone else.';
     case 'disconnected': return 'Restart to connect again.';
     case 'chatting':
       if (state.videoFailed) return 'You can still send messages or choose Next.';
       if (state.peerTextOnly) return 'The stranger’s camera is off.';
+      if (!state.peerCameraOn) return 'You can still talk or send messages.';
       return 'Video is connecting. You can send a message while you wait.';
     default: return undefined;
   }
 }
 
-function VideoTile({ stream, status, detail, local = false, textRoom = false, videoFailed = false, reconnectOffer }: {
+function VideoTile({ stream, status, detail, local = false, cameraOff = false, textRoom = false, videoFailed = false, reconnectOffer }: {
   stream: MediaStream | null;
   status?: SessionState['status'];
   detail?: string;
   local?: boolean;
+  cameraOff?: boolean;
   textRoom?: boolean;
   videoFailed?: boolean;
   reconnectOffer?: SessionState['reconnectOffer'];
@@ -321,27 +348,29 @@ function VideoTile({ stream, status, detail, local = false, textRoom = false, vi
   }, [stream, local]);
 
   let heading = status ? roomStatus[status] : '';
-  if (stream) heading = 'Stranger';
+  if (!local && cameraOff) heading = 'Stranger’s camera is off';
+  else if (stream) heading = 'Stranger';
   else if (videoFailed) heading = 'Video connection failed';
   else if (textRoom && status === 'chatting') heading = 'Text chat';
   else if (reconnectOffer) heading = 'No one new yet';
 
   return (
-    <div className={local ? 'tile local-tile' : 'tile remote-tile'}>
-      <video ref={ref} autoPlay playsInline muted={local} hidden={!stream}
+    <div className={local ? 'tile local-tile' : 'tile remote-tile'} data-camera-off={cameraOff}>
+      <video ref={ref} autoPlay playsInline muted={local} hidden={!stream || (local && cameraOff)}
         onPlaying={() => setPlayBlocked(false)} />
+      {local && cameraOff && <span className="camera-off-icon"><Icon name="videoOff" /></span>}
       {stream && playBlocked && (
         <button className="primary video-play" onClick={() => {
           void ref.current?.play().catch(() => {});
-        }}><Icon name="video" /> Play video</button>
+        }}><Icon name={cameraOff ? 'mic' : 'video'} /> {cameraOff ? 'Play audio' : 'Play video'}</button>
       )}
       {!local && status && (
-        <div className={stream ? 'video-label' : 'video-placeholder'}>
+        <div className={stream && !cameraOff ? 'video-label' : 'video-placeholder'}>
           <div role="status">
             <strong>{heading}</strong>
             {reconnectOffer ? (
               <p>{reconnectOffer.accepted ? 'Waiting for the other person to agree.' : 'Reconnect with someone you recently chatted with?'}</p>
-            ) : !stream && detail && <p>{detail}</p>}
+            ) : (!stream || cameraOff) && detail && <p>{detail}</p>}
           </div>
           {reconnectOffer && (
             <div className="reconnect-actions">
@@ -353,7 +382,7 @@ function VideoTile({ stream, status, detail, local = false, textRoom = false, vi
           )}
         </div>
       )}
-      {local && <span className="video-label">You</span>}
+      {local && <span className="video-label">{cameraOff ? 'Camera off' : 'You'}</span>}
     </div>
   );
 }

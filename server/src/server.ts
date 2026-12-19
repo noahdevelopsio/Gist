@@ -206,6 +206,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
       case 'offer':
       case 'answer':
       case 'ice':
+      case 'camera_state':
         matchmaker.relay(client, msg);
         return;
       case 'message': {
