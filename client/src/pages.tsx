@@ -88,6 +88,15 @@ export function Terms() {
         </li>
       </ul>
 
+      <h2>Ads</h2>
+      <p>
+        The home page may show one ad from Google AdSense. Ads are never shown during a chat. Google and its partners
+        use cookies and similar technology to show ads, including ads based on your earlier visits to this and other
+        sites. Read <a href="https://policies.google.com/technologies/ads" target="_blank" rel="noreferrer">how Google
+        uses data from ads</a>, or turn off personalised ads in{' '}
+        <a href="https://adssettings.google.com" target="_blank" rel="noreferrer">Google’s ad settings</a>.
+      </p>
+
       <h2>Bans</h2>
       <p>
         We can ban anyone who breaks the rules, for 24 hours, 7 days or permanently, without warning. If you think a
