@@ -72,8 +72,9 @@ export function Terms() {
       <h2>What we keep</h2>
       <ul>
         <li>
-          <strong>Video and audio are never stored.</strong> They go directly between you and the other person and
-          never pass through our servers.
+          <strong>Video and audio are never stored.</strong> They usually go directly between you and the other person.
+          If your network blocks a direct connection, they pass, encrypted, through a Cloudflare relay that does not
+          record them.
         </li>
         <li>
           Text messages pass through our server but are not stored, unless the chat is reported. Then we keep the
