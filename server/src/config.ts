@@ -16,6 +16,7 @@ export interface Config {
   port: number;
   host: string;
   dbPath: string;
+  countryDbPath: string;
   turnstileSecret: string;
   adminPassword: string | null;
   trustProxy: boolean;
@@ -44,6 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 8787),
     host: env.HOST ?? '127.0.0.1',
     dbPath: env.DB_PATH ?? 'gist.sqlite',
+    countryDbPath: env.COUNTRY_DB_PATH ?? (production ? '/var/lib/gist/country.mmdb' : 'country.mmdb'),
     turnstileSecret: env.TURNSTILE_SECRET ?? '',
     adminPassword: env.ADMIN_PASSWORD || null,
     trustProxy: env.TRUST_PROXY === '1',

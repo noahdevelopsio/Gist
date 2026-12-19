@@ -11,6 +11,9 @@ const STATS_REFRESH_MS = 10_000;
 const CLOCK_TICK_MS = 30_000;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
+const countryName = (code: string) => code === 'XX' ? 'Unknown location'
+  : code === 'T1' ? 'Tor network' : countryNames.of(code) ?? code;
 
 class AuthError extends Error {}
 
@@ -293,15 +296,41 @@ export function Admin() {
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
       {stats && (
-        <dl className="stats" aria-label="Activity">
-          <div><dt>Online</dt><dd>{stats.online}</dd></div>
-          <div><dt>Waiting</dt><dd>{stats.waiting}</dd></div>
-          <div><dt>In a chat</dt><dd>{stats.inChat}</dd></div>
-          <div><dt>Peak, last 24h</dt><dd>{stats.peak24h}</dd></div>
-          <div><dt>Chats, last 24h</dt><dd>{stats.chats24h}</dd></div>
-        </dl>
+        <section className="admin-section" aria-labelledby="activity-title">
+          <h2 id="activity-title">Activity</h2>
+          <dl className="stats" aria-label="Live activity">
+            <div><dt>Online</dt><dd>{stats.online.toLocaleString()}</dd></div>
+            <div><dt>Waiting</dt><dd>{stats.waiting.toLocaleString()}</dd></div>
+            <div><dt>In a chat</dt><dd>{stats.inChat.toLocaleString()}</dd></div>
+          </dl>
+          <table className="activity-table" aria-label="Activity by period">
+            <thead><tr><th scope="col">Period</th><th scope="col">Peak online</th><th scope="col">Chats</th></tr></thead>
+            <tbody>
+              {[
+                ['Last 24 hours', stats.peak24h, stats.chats24h],
+                ['Last 7 days', stats.peak7d, stats.chats7d],
+                ['Last 30 days', stats.peak30d, stats.chats30d],
+              ].map(([period, peak, chats]) => (
+                <tr key={period}><th scope="row">{period}</th><td>{peak?.toLocaleString() ?? '—'}</td><td>{chats?.toLocaleString() ?? '—'}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted stats-note">{stats.peak24h === null ? 'Activity totals are temporarily unavailable.' : 'Hourly totals are saved across server restarts.'}</p>
+          <details className="country-details">
+            <summary>Countries <span className="muted">Last 30 days</span></summary>
+            <p className="muted stats-note">Distinct verified devices that joined, by approximate IP location.</p>
+            {stats.countries?.length ? (
+              <table className="activity-table" aria-label="Verified devices by country">
+                <thead><tr><th scope="col">Country</th><th scope="col">Devices</th></tr></thead>
+                <tbody>{stats.countries.map(({ country, devices }) => (
+                  <tr key={country}><th scope="row">{countryName(country)}</th><td>{devices.toLocaleString()}</td></tr>
+                ))}</tbody>
+              </table>
+            ) : <p className="muted admin-empty">{stats.countries === null ? 'Country activity is temporarily unavailable.' : 'No country activity recorded yet.'}</p>}
+            <p className="muted stats-note"><a href="https://db-ip.com/" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a></p>
+          </details>
+        </section>
       )}
-      {stats && <p className="muted stats-note">Last-24h figures start again from zero when the server restarts.</p>}
 
       {device && (
         <section className="admin-section device-history" aria-labelledby="device-title" ref={deviceRef} tabIndex={-1}>

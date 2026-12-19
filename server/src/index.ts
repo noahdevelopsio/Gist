@@ -1,5 +1,6 @@
 import { noAlert, ntfyAlert } from './alert.ts';
 import { loadConfig } from './config.ts';
+import { loadCountryLookup } from './country.ts';
 import { createServer } from './server.ts';
 import { cloudflareTurn, stunOnly } from './turn.ts';
 import { cloudflareVerifier } from './turnstile.ts';
@@ -11,6 +12,7 @@ const server = await createServer({
   port: config.port,
   host: config.host,
   dbPath: config.dbPath,
+  countryLookup: loadCountryLookup(config.countryDbPath),
   verifyTurnstile: cloudflareVerifier(config.turnstileSecret),
   iceServers: config.turn ? cloudflareTurn(config.turn.keyId, config.turn.keySecret) : stunOnly,
   adminPassword: config.adminPassword,

@@ -475,6 +475,15 @@ input:disabled { background: var(--disabled); }
 .admin-section h2 { margin-bottom: 1rem; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .75rem; margin: 0 0 .6rem; }
 .stats-note { margin: 0 0 1.6rem; font-size: .8rem; }
+.activity-table { width: 100%; border-collapse: collapse; background: var(--paper); font-size: .9rem; margin-block: .75rem; }
+.activity-table th, .activity-table td { padding: .65rem; border-bottom: 1px solid var(--line); text-align: end; font-variant-numeric: tabular-nums; }
+.activity-table th:first-child { text-align: start; }
+.activity-table thead th { background: var(--surface); font-weight: 650; }
+.activity-table tbody th { font-weight: 500; }
+.country-details { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: .85rem 1rem; }
+.country-details summary { cursor: pointer; font-weight: 650; min-height: 44px; padding-block: .6rem; }
+.country-details summary span { float: inline-end; font-size: .8rem; font-weight: 400; }
+.country-details .stats-note { margin-block: .5rem; }
 .link-button, .link-button:hover:not(:disabled) {
   display: inline; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none;
   color: var(--accent-hover); font-weight: 650; font-variant-numeric: tabular-nums;

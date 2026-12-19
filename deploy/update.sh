@@ -6,6 +6,7 @@ cd /opt/gist
 git fetch origin main
 git reset --hard origin/main
 npm ci --omit=dev --workspace server
+bash deploy/update-country-db.sh || echo "Country database refresh failed; continuing with existing data."
 install -m 644 deploy/gist.service /etc/systemd/system/gist.service
 systemctl daemon-reload
 systemctl restart gist

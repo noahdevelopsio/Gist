@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { AdminBan, AdminReport, ReportReason } from '../../shared/protocol.ts';
+import type { AdminBan, AdminReport, CountryActivity, ReportReason } from '../../shared/protocol.ts';
 
 export const REPORT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -113,6 +113,29 @@ export class Store {
     }
     this.migrate();
     this.db.exec(INDEXES);
+    // Hourly aggregate counters, independent of the moderation schema.
+    try {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS activity_hours (
+      hour INTEGER PRIMARY KEY,
+      peak INTEGER NOT NULL DEFAULT 0,
+      chats INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS activity_devices (
+      country TEXT NOT NULL,
+      device_hash TEXT NOT NULL,
+      last_seen INTEGER NOT NULL,
+      ip_lookup INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (country, device_hash)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS activity_devices_seen ON activity_devices (last_seen);`);
+      // Older country rows came from an untrusted request header. Preserve
+      // them until normal expiry, but exclude them from country totals.
+      if (!this.columns('activity_devices').includes('ip_lookup')) {
+        this.db.exec('ALTER TABLE activity_devices ADD COLUMN ip_lookup INTEGER NOT NULL DEFAULT 0');
+      }
+    } catch (err) {
+      console.error('Activity schema initialization failed:', err);
+    }
   }
 
   private columns(table: string): string[] {
@@ -153,6 +176,51 @@ export class Store {
 
   close(): void {
     this.db.close();
+  }
+
+  recordOnline(hour: number, count: number): void {
+    if (count === 0) return;
+    this.db.prepare(`
+      INSERT INTO activity_hours (hour, peak) VALUES (?, ?)
+      ON CONFLICT(hour) DO UPDATE SET peak = excluded.peak
+      WHERE excluded.peak > activity_hours.peak
+    `).run(hour, count);
+  }
+
+  recordChat(hour: number): void {
+    this.db.prepare(`
+      INSERT INTO activity_hours (hour, chats) VALUES (?, 1)
+      ON CONFLICT(hour) DO UPDATE SET chats = activity_hours.chats + 1
+    `).run(hour);
+  }
+
+  activitySince(hour: number): { peak: number; chats: number } {
+    const row = this.db.prepare(`
+      SELECT COALESCE(MAX(peak), 0) AS peak, COALESCE(SUM(chats), 0) AS chats
+      FROM activity_hours WHERE hour >= ?
+    `).get(hour) as { peak: number; chats: number };
+    return { peak: row.peak, chats: row.chats };
+  }
+
+  purgeActivity(beforeHour: number): void {
+    this.db.prepare('DELETE FROM activity_hours WHERE hour < ?').run(beforeHour);
+    this.db.prepare('DELETE FROM activity_devices WHERE last_seen < ?').run(beforeHour);
+  }
+
+  recordVisitor(country: string, deviceHash: string, hour: number): void {
+    this.db.prepare(`
+      INSERT INTO activity_devices (country, device_hash, last_seen, ip_lookup) VALUES (?, ?, ?, 1)
+      ON CONFLICT(country, device_hash) DO UPDATE SET last_seen = excluded.last_seen, ip_lookup = 1
+      WHERE activity_devices.ip_lookup = 0 OR excluded.last_seen > activity_devices.last_seen
+    `).run(country, deviceHash, hour);
+  }
+
+  countriesSince(hour: number): CountryActivity[] {
+    return this.db.prepare(`
+      SELECT country, COUNT(*) AS devices
+      FROM activity_devices WHERE last_seen >= ? AND ip_lookup = 1
+      GROUP BY country ORDER BY devices DESC, country ASC
+    `).all(hour) as unknown as CountryActivity[];
   }
 
   addReport(r: NewReport, now: number): number {

@@ -35,6 +35,7 @@ export interface ServerOptions {
   allowedOrigins: string[] | null;
   alert?: Alert;
   now?: () => number;
+  countryLookup?: (ip: string) => string | null;
 }
 
 export interface GistServer {
@@ -54,7 +55,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   const now = options.now ?? Date.now;
   const store = new Store(options.dbPath);
   const moderation = new Moderation(store, now);
-  const activity = new Activity(now);
+  const activity = new Activity(store, now);
   const alert = options.alert ?? noAlert;
   const matchmaker = new Matchmaker({ now, onPair: () => activity.chatStarted() });
   const passes = createPasses(now);
@@ -77,7 +78,13 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
   function stats(): AdminStats {
     activity.online(clients.size);
     const { peak, chats } = activity.last24h();
-    const counts = { online: clients.size, waiting: 0, inChat: 0, peak24h: peak, chats24h: chats };
+    const week = activity.lastDays(7);
+    const month = activity.lastDays(30);
+    const counts = {
+      online: clients.size, waiting: 0, inChat: 0, peak24h: peak, chats24h: chats,
+      peak7d: week.peak, chats7d: week.chats, peak30d: month.peak, chats30d: month.chats,
+      countries: activity.countries(),
+    };
     for (const client of clients) {
       if (client.inQueue) counts.waiting++;
       else if (client.partner) counts.inChat++;
@@ -159,6 +166,16 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
       if (client.closed) return;
       client.send({ type: 'ice_servers', iceServers });
     }
+    // The IP is supplied by the trusted reverse proxy. Country headers are
+    // deliberately ignored because Caddy can receive them from the visitor.
+    let country = 'XX';
+    try {
+      const result = options.countryLookup?.(client.ip);
+      if (result && /^[A-Z]{2}$/.test(result) && result !== 'ZZ') country = result;
+    } catch (err) {
+      console.error('Country lookup failed:', err);
+    }
+    activity.visitor(country, client.deviceId);
     matchmaker.join(client);
   }
 
@@ -277,6 +294,7 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
 
   // Drop connections that stop answering pings.
   const heartbeat = setInterval(() => {
+    activity.online(clients.size);
     for (const ws of wss.clients) {
       if (!alive.has(ws)) {
         ws.terminate();
@@ -289,13 +307,22 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
 
   const sweep = setInterval(() => matchmaker.sweep(), SWEEP_MS);
 
+  function purgeModeration(): void {
+    try {
+      store.purge(now());
+    } catch (err) {
+      console.error('Moderation cleanup failed:', err);
+    }
+  }
   const cleanup = setInterval(() => {
-    store.purge(now());
+    purgeModeration();
+    activity.purge();
     joinLimiter.prune();
     reportLimiter.prune();
     admin.prune();
   }, CLEANUP_MS);
-  store.purge(now());
+  purgeModeration();
+  activity.purge();
 
   const server: GistServer = {
     http,

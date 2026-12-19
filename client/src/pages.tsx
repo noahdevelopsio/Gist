@@ -87,6 +87,10 @@ export function Terms() {
           To enforce bans we use your IP address and a random ID stored in your browser. A ban record is kept for as
           long as the ban lasts.
         </li>
+        <li>
+          To measure site activity, we keep hourly chat and connection totals, plus a hashed browser ID and approximate
+          country for verified chat visitors. These activity records expire after 30 days.
+        </li>
       </ul>
 
       <h2>Ads</h2>

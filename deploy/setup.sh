@@ -32,6 +32,7 @@ if [ ! -d /opt/gist/.git ]; then
 fi
 cd /opt/gist
 npm ci --omit=dev --workspace server
+bash deploy/update-country-db.sh || echo "Country database refresh failed; continuing without new country data."
 
 if [ ! -f /etc/gist/gist.env ]; then
   install -m 600 deploy/gist.env.example /etc/gist/gist.env

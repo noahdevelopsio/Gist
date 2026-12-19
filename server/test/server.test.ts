@@ -19,9 +19,9 @@ class TestClient {
   private inbox: ServerMessage[] = [];
   private waiters: Array<(m: ServerMessage) => void> = [];
 
-  constructor(url: string, deviceId: string, ip: string) {
+  constructor(url: string, deviceId: string, ip: string, country = 'XX') {
     this.deviceId = deviceId;
-    this.ws = new WebSocket(url, { headers: { 'cf-connecting-ip': ip } });
+    this.ws = new WebSocket(url, { headers: { 'cf-connecting-ip': ip, 'cf-ipcountry': country } });
     this.closed = new Promise((resolve) => this.ws.once('close', (code) => resolve(code)));
     this.ws.on('message', (data) => {
       const msg = JSON.parse(data.toString()) as ServerMessage;
@@ -71,8 +71,8 @@ async function start(overrides: Partial<ServerOptions> = {}) {
   });
   const base = `127.0.0.1:${(server.http.address() as AddressInfo).port}`;
   let n = 0;
-  const connect = async (deviceId = `device-${++n}`, ip = `198.51.100.${n}`) => {
-    const client = new TestClient(`ws://${base}/ws`, deviceId, ip);
+  const connect = async (deviceId = `device-${++n}`, ip = `198.51.100.${n}`, country = 'XX') => {
+    const client = new TestClient(`ws://${base}/ws`, deviceId, ip, country);
     await client.open();
     return client;
   };
@@ -291,12 +291,53 @@ test('reporters are told whether their report was sent', () =>
 test('admin stats count who is online, waiting and in a chat', () =>
   withServer(async ({ connect, api }) => {
     await pair(connect);
-    const waiting = await connect();
+    const waiting = await connect('waiting-with-fake-country', '198.51.100.9', 'NG');
     waiting.join();
     assert.deepEqual(await waiting.next(), { type: 'waiting' });
     assert.deepEqual(await (await api('/api/admin/stats')).json(), {
       online: 3, waiting: 1, inChat: 2, peak24h: 3, chats24h: 1,
+      peak7d: 3, chats7d: 1, peak30d: 3, chats30d: 1,
+      countries: [{ country: 'XX', devices: 3 }],
     });
+  }));
+
+test('country statistics count verified devices once per country', () =>
+  withServer(async ({ connect, api }) => {
+    const a = await connect('country-a', '198.51.100.1', 'GB');
+    a.join();
+    await a.next();
+    a.ws.close();
+    await a.closed;
+    const again = await connect('country-a', '198.51.100.1', 'US');
+    again.join();
+    await again.next();
+    const b = await connect('country-b', '198.51.100.2', 'NG');
+    b.join();
+    await b.next();
+    const bot = await connect('country-bot', '198.51.100.3', 'GB');
+    bot.join('bad');
+    await bot.next();
+    const stats = await (await api('/api/admin/stats')).json();
+    assert.deepEqual(stats.countries, [{ country: 'NG', devices: 1 }, { country: 'US', devices: 1 }]);
+  }, { countryLookup: (ip) => ({
+    '198.51.100.1': 'NG', '198.51.100.2': 'US', '198.51.100.3': 'GB',
+  } as Record<string, string>)[ip] ?? null }));
+
+test('analytics database failures do not prevent clients from matching or chatting', () =>
+  withServer(async ({ server, connect, api }) => {
+    const fail = () => { throw new Error('simulated SQLite failure'); };
+    server.store.recordOnline = fail;
+    server.store.recordChat = fail;
+    server.store.recordVisitor = fail;
+    server.store.activitySince = fail;
+    server.store.countriesSince = fail;
+    const [a, b] = await pair(connect);
+    a.send({ type: 'message', text: 'hello' });
+    assert.deepEqual(await b.next(), { type: 'message', text: 'hello' });
+    const stats = await (await api('/api/admin/stats')).json();
+    assert.equal(stats.inChat, 2);
+    assert.equal(stats.peak24h, null);
+    assert.equal(stats.countries, null);
   }));
 
 test('"minor" reports send a push alert without personal details', () => {

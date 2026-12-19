@@ -72,13 +72,23 @@ export interface AdminReport {
   reportsAgainstDevice: number;
 }
 
-/** Counts of connected people now, and activity over the last 24 hours (reset when the server restarts). */
+export interface CountryActivity {
+  country: string;
+  devices: number;
+}
+
+/** Live connections and persisted activity over the last 24 hours, 7 and 30 days. Null indicates unavailable analytics. */
 export interface AdminStats {
   online: number;
   waiting: number;
   inChat: number;
-  peak24h: number;
-  chats24h: number;
+  peak24h: number | null;
+  chats24h: number | null;
+  peak7d: number | null;
+  chats7d: number | null;
+  peak30d: number | null;
+  chats30d: number | null;
+  countries: CountryActivity[] | null;
 }
 
 /** Everything stored about one device. Ended bans are deleted, so only active ones appear. */

@@ -1,44 +1,68 @@
+import { createHash } from 'node:crypto';
+import type { Store } from './db.ts';
+
 const HOUR = 60 * 60 * 1000;
-const HOURS_KEPT = 24;
+const HOURS_KEPT = 30 * 24;
 
-/** Peak online and chats started, per hour, for the last 24 hours. Kept in memory only. */
+/** Peak online and chats started, stored as hourly aggregates in SQLite. */
 export class Activity {
-  private hours = new Map<number, { peak: number; chats: number }>();
+  private store: Store;
   private now: () => number;
+  private lastError = new Map<string, number>();
 
-  constructor(now: () => number = Date.now) {
+  constructor(store: Store, now: () => number = Date.now) {
+    this.store = store;
     this.now = now;
   }
 
   online(count: number): void {
-    const hour = this.hour();
-    hour.peak = Math.max(hour.peak, count);
+    this.attempt('online', () => this.store.recordOnline(this.hour(), count), undefined);
   }
 
   chatStarted(): void {
-    this.hour().chats++;
+    this.attempt('chat', () => this.store.recordChat(this.hour()), undefined);
   }
 
-  last24h(): { peak: number; chats: number } {
-    const oldest = Math.floor(this.now() / HOUR) - HOURS_KEPT;
-    let peak = 0;
-    let chats = 0;
-    for (const [key, hour] of this.hours) {
-      if (key <= oldest) continue;
-      peak = Math.max(peak, hour.peak);
-      chats += hour.chats;
-    }
-    return { peak, chats };
+  last24h(): { peak: number | null; chats: number | null } {
+    return this.lastDays(1);
   }
 
-  private hour(): { peak: number; chats: number } {
-    const key = Math.floor(this.now() / HOUR);
-    let hour = this.hours.get(key);
-    if (!hour) {
-      hour = { peak: 0, chats: 0 };
-      this.hours.set(key, hour);
-      for (const old of this.hours.keys()) if (old <= key - HOURS_KEPT) this.hours.delete(old);
+  lastDays(days: 1 | 7 | 30): { peak: number | null; chats: number | null } {
+    return this.attempt<{ peak: number | null; chats: number | null }>(
+      'totals', () => this.store.activitySince(this.hour() - days * 24 + 1), { peak: null, chats: null });
+  }
+
+  visitor(country: string, deviceId: string): void {
+    this.attempt('visitor', () => {
+      const hash = createHash('sha256').update('activity:' + deviceId).digest('hex');
+      this.store.recordVisitor(country, hash, this.hour());
+    }, undefined);
+  }
+
+  countries() {
+    return this.attempt('countries', () => this.store.countriesSince(this.hour() - HOURS_KEPT + 1), null);
+  }
+
+  purge(): void {
+    this.attempt('cleanup', () => this.store.purgeActivity(this.hour() - HOURS_KEPT + 1), undefined);
+  }
+
+  // Analytics must never interfere with matching or signaling. Limit repeated
+  // log messages during a database outage.
+  private attempt<T>(operation: string, work: () => T, fallback: T): T {
+    try {
+      return work();
+    } catch (err) {
+      const now = Date.now();
+      if (now - (this.lastError.get(operation) ?? -Infinity) >= 60_000) {
+        this.lastError.set(operation, now);
+        console.error(`Activity ${operation} failed:`, err);
+      }
+      return fallback;
     }
-    return hour;
+  }
+
+  private hour(): number {
+    return Math.floor(this.now() / HOUR);
   }
 }
