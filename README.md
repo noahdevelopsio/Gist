@@ -52,7 +52,6 @@ Client (build-time, `client/.env` or Pages environment variables):
 | `VITE_TURNSTILE_SITE_KEY` | Cloudflare's always-pass test key |
 | `VITE_CONTACT_EMAIL` | A placeholder: set the real appeals address before launch |
 | `VITE_SITE_URL` | Unset: no link-preview image. Set to the site's address, e.g. `https://gisty.pages.dev` |
-| `VITE_ADSENSE_HOME_SLOT` | Unset: no ads. Set to the numeric display ad-unit ID for the single homepage banner in production. Keep Auto Ads disabled. |
 
 ## Safety rules
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 const PUBLISHER = 'ca-pub-1525568046096307';
-const SLOT = import.meta.env.VITE_ADSENSE_HOME_SLOT?.trim() ?? '';
+const SLOT = import.meta.env.VITE_ADSENSE_HOME_SLOT?.trim() ?? '8501520434';
 
 declare global {
   interface Window {
