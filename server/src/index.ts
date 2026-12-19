@@ -18,7 +18,7 @@ const server = await createServer({
   allowedOrigins: config.allowedOrigins,
 });
 
-console.log(`Gist server listening on http://${config.host}:${config.port} (WebSocket at /ws)`);
+console.log(`Gisty server listening on http://${config.host}:${config.port} (WebSocket at /ws)`);
 if (!config.adminPassword) console.log('Admin page disabled: set ADMIN_PASSWORD in server/.env to enable it.');
 if (!config.ntfyUrl) console.log('Push alerts off: set NTFY_URL to get urgent reports on your phone.');
 if (!config.turn) console.log('TURN relay off: set TURN_KEY_ID and TURN_KEY_SECRET to enable it.');

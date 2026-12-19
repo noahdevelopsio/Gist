@@ -186,10 +186,10 @@ export function createServer(options: ServerOptions): Promise<GistServer> {
     if (ban) enforce(ban);
     if (reason === 'minor') {
       if (ban?.reason === 'minor_review') {
-        alert('suspension', 'Gist: suspension needs review',
+        alert('suspension', 'Gisty: suspension needs review',
           'Someone reported as possibly under 18 is suspended until you review it.');
       } else {
-        alert('report', 'Gist: urgent report', 'Someone was reported as possibly under 18. Please review it.');
+        alert('report', 'Gisty: urgent report', 'Someone was reported as possibly under 18. Please review it.');
       }
     }
   }

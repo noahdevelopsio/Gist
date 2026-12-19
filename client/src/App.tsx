@@ -110,7 +110,7 @@ function Landing({ notice }: { notice: string | null }) {
         </aside>
       </div>
       <p className="entry-safety">
-        <Icon name="shield" /> Gist is for adults 18+. <a href="#/rules">Community rules</a>
+        <Icon name="shield" /> Gisty is for adults 18+. <a href="#/rules">Community rules</a>
       </p>
     </main>
   );
@@ -125,7 +125,7 @@ function Banned({ ban }: { ban: BanInfo }) {
     <main id="main-content" className="wrap status-page" tabIndex={-1}>
       <span className="guide-icon"><Icon name="shield" /></span>
       <h1>You have been banned</h1>
-      <p className="pitch">You cannot use Gist {length}.</p>
+      <p className="pitch">You cannot use Gisty {length}.</p>
       <p>If you think this is a mistake, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
       <a className="button" href="#/rules">Read the rules <Icon name="arrow" /></a>
     </main>

@@ -8,7 +8,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main id="main-content" className="page document wrap" tabIndex={-1}>
       <header>
-        <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
+        <a href="#/" className="back"><Icon name="back" /> Back to Gisty</a>
         <h1>{title}</h1>
       </header>
       <div className="document-body">{children}</div>
@@ -22,7 +22,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
 export function Rules() {
   return (
     <Page title="Rules">
-      <p>Gist works only if people feel safe. Break these rules and you will be banned.</p>
+      <p>Gisty works only if people feel safe. Break these rules and you will be banned.</p>
       <ol>
         <li>
           <strong>Adults only.</strong> You must be 18 or older. If you meet someone who seems younger, end the chat
@@ -57,15 +57,15 @@ export function Rules() {
 export function Terms() {
   return (
     <Page title="Terms of service">
-      <h2>Who can use Gist</h2>
+      <h2>Who can use Gisty</h2>
       <p>
-        Gist is for adults aged 18 or over. By using it you confirm you are 18 or older and agree to these terms and
-        to the <a href="#/rules">Rules</a>. Gist is not available in some countries, including the United Kingdom.
+        Gisty is for adults aged 18 or over. By using it you confirm you are 18 or older and agree to these terms and
+        to the <a href="#/rules">Rules</a>. Gisty is not available in some countries, including the United Kingdom.
       </p>
 
-      <h2>What Gist is</h2>
+      <h2>What Gisty is</h2>
       <p>
-        Gist connects you with a random stranger for a video and text chat. We do not check who people are. Be
+        Gisty connects you with a random stranger for a video and text chat. We do not check who people are. Be
         careful what you share: never give out your full name, address, passwords or money.
       </p>
 
@@ -102,7 +102,7 @@ export function Terms() {
 
       <h2>No guarantees</h2>
       <p>
-        Gist is provided as it is. We cannot control what other users say or show, and we are not responsible for
+        Gisty is provided as it is. We cannot control what other users say or show, and we are not responsible for
         it. We may change or stop the service, or change these terms, at any time.
       </p>
     </Page>

@@ -260,7 +260,7 @@ export function Admin() {
     };
     return (
       <main id="main-content" className="wrap page admin-login" tabIndex={-1}>
-        <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
+        <a href="#/" className="back"><Icon name="back" /> Back to Gisty</a>
         <h1>Moderation</h1>
         <p className="muted">Log in to review reports and manage bans.</p>
         {error && <p className="notice" role="alert">{error}</p>}
@@ -285,7 +285,7 @@ export function Admin() {
   return (
     <main id="main-content" className="wrap page admin" tabIndex={-1}>
       <header className="admin-header">
-        <a href="#/" className="back"><Icon name="back" /> Back to Gist</a>
+        <a href="#/" className="back"><Icon name="back" /> Back to Gisty</a>
         <h1>Moderation</h1>
         <button onClick={() => load(password)} disabled={loading}>
           <Icon name="refresh" /> {loading ? 'Refreshing…' : 'Refresh'}

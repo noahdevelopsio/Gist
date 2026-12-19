@@ -43,7 +43,7 @@ export function Shell({ children, route, room = false }: { children: ReactNode; 
   const wordmark = (
     <>
       <img src="/gist.svg" width="34" height="34" alt="" />
-      <span>gist<span className="brand-period">.</span></span>
+      <span>gisty<span className="brand-period">.</span></span>
     </>
   );
 
@@ -57,7 +57,7 @@ export function Shell({ children, route, room = false }: { children: ReactNode; 
       }}>Skip to content</a>
       <header className="site-header">
         <div className={room ? 'room-wrap header-inner' : 'wrap header-inner'}>
-          {room ? <span className="brand">{wordmark}</span> : <a className="brand" href="#/" aria-label="Gist home">{wordmark}</a>}
+          {room ? <span className="brand">{wordmark}</span> : <a className="brand" href="#/" aria-label="Gisty home">{wordmark}</a>}
           <nav className="site-nav" aria-label="Main navigation">
             <a href="#/rules" aria-current={route === '/rules' ? 'page' : undefined}
               target={room ? '_blank' : undefined} rel={room ? 'noreferrer' : undefined}>
@@ -72,7 +72,7 @@ export function Shell({ children, route, room = false }: { children: ReactNode; 
       {!room && (
         <footer className="site-footer">
           <div className="wrap footer-inner">
-            <span>Gist · Random video and text chat</span>
+            <span>Gisty · Random video and text chat</span>
             <nav aria-label="Footer navigation">
               <a href="#/rules">Rules</a>
               <a href="#/terms">Terms</a>
